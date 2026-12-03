@@ -356,7 +356,8 @@ export function sliceFetchFailure(record) {
     const listed = typeof record.listed === "number"
         ? `. Listed ${record.listed} 3MF files on the printer: ${record.settled || "no 3MF was written at the start"}`
         : "";
-    return `No sliced file on the printer under ${tried.join(", ")}${listed}${cloud}`;
+    const older = record.olderSearchOff ? ", and the older files were not searched, \"Search older files on the printer\" is off" : "";
+    return `No sliced file on the printer under ${tried.join(", ")}${listed}${older}${cloud}`;
 }
 
 /**
@@ -1077,6 +1078,7 @@ export async function handlePrintStateChange(printer, print) {
             // and says nothing about which it was (issue #295)
             const kind = sliceFetchKind(printer.lastSliceFetch, printer.joinedRunning);
             summary.reason = kind;
+            summary.olderSearchOff = !!printer.lastSliceFetch?.olderSearchOff;
             summary.note = unbookedNote(kind);
             console.log(printer.name, printer.logFilePath, `[Print] ${newState}, nothing booked: ${summary.note}`);
             return;

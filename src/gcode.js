@@ -7,6 +7,7 @@ import { createInflateRaw, inflateRawSync } from "zlib";
 
 import { EXTERNAL_SLOT, isExternalSlot, convertAMSandSlot, describeConnectionError, connectionErrorCode } from "./utils.js";
 import { debug, trace } from "./logger.js";
+import { settings } from "./settings.js";
 import { normColor } from "../public/shared.js";
 
 /**
@@ -405,6 +406,38 @@ export const SLICED_FILE_TIME_WINDOW_MS = 10 * 60 * 1000;
 export const SLICED_FILE_TAIL_BYTES = 128 * 1024;
 
 /**
+ * Whether a lookup goes on to the older 3MF files on the printer's storage
+ * once nothing written at the print's start is its file, see
+ * `findSlicedFileByTime()`.
+ *
+ * That pass reads the end of every other 3MF and downloads whole what the end
+ * does not rule out. On a P2S with 29 files and a cloud link from the echo it
+ * took two and a half minutes and 22 whole downloads before the link was
+ * tried, which then delivered the file in under a second (2026-12-03). A P1
+ * reading an SD card is slower still. So it runs only where it can find
+ * something the rest cannot:
+ *
+ * - not while the job's cloud link can still be used: the printer writes a
+ *   cloud print onto the stick at its start or not at all, so no older file
+ *   can be it, and the link comes next
+ * - only on the last attempt: older files do not change between attempts,
+ *   and the cheap looks before it give a file being written at the start the
+ *   time to arrive
+ * - not at all while `SEARCH_OLDER_SLICED_FILES` is off
+ *
+ * @param {{cloudFile: object|null, attempt: number, now: number}} lookup
+ * @returns {boolean}
+ */
+export function olderFilesDue({ cloudFile, attempt, now }) {
+    // Off by default: a P1 reading an SD card spends minutes on it, and the
+    // cases it finds are a reprint from the screen after a restart and a LAN
+    // print the service joined late
+    if (!settings.SEARCH_OLDER_SLICED_FILES) return false;
+    if (cloudLinkUsable(cloudFile, now)) return false;
+    return attempt >= SLICE_FETCH_ATTEMPTS;
+}
+
+/**
  * Lists the printer's storage and downloads the 3MF of the running print, for
  * a job whose name does not lead to its file.
  *
@@ -524,7 +557,19 @@ async function findSlicedFileByTime(client, printer, tried, running, record) {
     // and the plates and costs a few kilobytes each, and only what that does
     // not rule out is downloaded whole and judged by its title and ids. Two
     // files nothing rules out are still a guess, and none is taken then.
-    if (!settled.file && !judged.some(file => file.verdict === "possible")) {
+    const older = !settled.file && !judged.some(file => file.verdict === "possible");
+    const olderDue = older && olderFilesDue({ cloudFile: running.cloudFile ?? null, attempt: record.attempt || 0, now: Date.now() });
+    // Said on the card and in the log once nothing is found, so the setting
+    // that might have found it is named rather than silently off
+    record.olderSearchOff = older && !settings.SEARCH_OLDER_SLICED_FILES;
+    if (older && !olderDue) {
+        debug("gcode", printer.name, printer.logFilePath, settings.SEARCH_OLDER_SLICED_FILES
+            ? (cloudLinkUsable(running.cloudFile ?? null, Date.now())
+                ? "[Print] The older files on the printer are left out, the job's cloud link comes next"
+                : `[Print] The older files on the printer are checked on the last attempt, this is attempt ${record.attempt || 0} of ${SLICE_FETCH_ATTEMPTS}`)
+            : "[Print] The older files on the printer are left out, searching them is switched off");
+    }
+    if (olderDue) {
         const rest = files
             .filter(file => !atStart.includes(file))
             .sort((a, b) => b.modifiedAt - a.modifiedAt);

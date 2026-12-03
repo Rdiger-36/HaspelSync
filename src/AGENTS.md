@@ -452,6 +452,14 @@ build their Spoolman payload from.
   reset on every connect) that no echo and no recalled start account for: its
   `project_file` echo went unheard, so a cloud print has no link and no file
   (issue #295).
+- **The pass over older files is the expensive part of a lookup.**
+  `olderFilesDue()` runs it once, on the last attempt, never while the job's
+  cloud link can be used, and never with `SEARCH_OLDER_SLICED_FILES` off. A
+  cloud print is on the stick from its start or not at all, so no older file
+  can be its file (P2S, 2026-12-03: 22 whole downloads before the link). The
+  setting is off by default, so `record.olderSearchOff` carries the skip to
+  the log line, the card and the summary: a file that was not found names
+  the setting that might have found it.
 - **`printer.blockMqttUpdates` serialises message handling.** Messages arriving
   during processing are dropped, not queued.
 

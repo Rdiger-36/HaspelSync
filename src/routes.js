@@ -787,6 +787,8 @@ export function registerRoutes(app, printers) {
                 // What the hint behind the card's line is about: a login the
                 // printer did not answer, or a file none of the paths held
                 kind: sliceFetchKind(lookup, printer.joinedRunning),
+                // The search over older files was off, which the card names
+                olderSearchOff: !!lookup.olderSearchOff,
                 reason: sliceFetchFailure(lookup),
             }
             : null;

@@ -175,3 +175,42 @@ test("switched off, the slice info kept before a restart is not used", async () 
         forgetPrintStart("UNBOOKED");
     }
 });
+
+test("the older files are searched once, on the last attempt, and not while a cloud link can be used", async () => {
+    const { olderFilesDue, SLICE_FETCH_ATTEMPTS } = await import("../src/gcode.js");
+    const stored = settings.SEARCH_OLDER_SLICED_FILES;
+    const now = Date.UTC(2026, 11, 3, 10, 15);
+    const live = { url: "https://example.invalid/job.3mf", expiresAt: now + 60_000, md5: "AB" };
+    const dead = { ...live, expiresAt: now - 1 };
+    try {
+        settings.SEARCH_OLDER_SLICED_FILES = true;
+        // Older files do not change between attempts, the cheap looks go first
+        assert.equal(olderFilesDue({ cloudFile: null, attempt: 1, now }), false);
+        assert.equal(olderFilesDue({ cloudFile: null, attempt: SLICE_FETCH_ATTEMPTS - 1, now }), false);
+        assert.equal(olderFilesDue({ cloudFile: null, attempt: SLICE_FETCH_ATTEMPTS, now }), true);
+        // The look before the print runs is attempt 0
+        assert.equal(olderFilesDue({ cloudFile: null, attempt: 0, now }), false);
+        // A cloud print is on the stick from its start or not at all, the link comes next.
+        // Measured on a P2S: 22 whole downloads and two and a half minutes before it
+        assert.equal(olderFilesDue({ cloudFile: live, attempt: SLICE_FETCH_ATTEMPTS, now }), false);
+        // Once the link is dead, the older files are all that is left
+        assert.equal(olderFilesDue({ cloudFile: dead, attempt: SLICE_FETCH_ATTEMPTS, now }), true);
+
+        settings.SEARCH_OLDER_SLICED_FILES = false;
+        assert.equal(olderFilesDue({ cloudFile: null, attempt: SLICE_FETCH_ATTEMPTS, now }), false);
+        assert.equal(olderFilesDue({ cloudFile: dead, attempt: SLICE_FETCH_ATTEMPTS, now }), false);
+    } finally {
+        settings.SEARCH_OLDER_SLICED_FILES = stored;
+    }
+});
+
+test("the search over older files is off by default and a file not found without it says so", async () => {
+    const { SETTINGS_SCHEMA } = await import("../src/settings.js");
+    const { sliceFetchFailure } = await import("../src/mqtt.js");
+    // A P1 spends minutes on it, so nobody pays for it without asking
+    assert.equal(SETTINGS_SCHEMA.SEARCH_OLDER_SLICED_FILES.default, false);
+
+    const record = { tried: ["/cache/job.3mf"], listed: 4, settled: "no 3MF was written at the start" };
+    assert.doesNotMatch(sliceFetchFailure(record), /Search older files/);
+    assert.match(sliceFetchFailure({ ...record, olderSearchOff: true }), /the older files were not searched, "Search older files on the printer" is off/);
+});

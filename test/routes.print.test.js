@@ -206,7 +206,7 @@ test("a job whose sliced file was not found says so, and whether attempts are le
         let { body } = await call(`${app.url}/api/print/${SERIAL}`);
         assert.equal(body.sliceInfo, null);
         assert.deepEqual(body.sliceFetch, {
-            attempt: 1, attempts: SLICE_FETCH_ATTEMPTS, final: false, kind: "missing",
+            attempt: 1, attempts: SLICE_FETCH_ATTEMPTS, final: false, kind: "missing", olderSearchOff: false,
             reason: "No sliced file on the printer under /cache/four colours.gcode.3mf (550 Failed to open file.)",
         });
         assert.equal(body.modelTitle, null);

@@ -44,6 +44,10 @@ import { readJsonFile, writeJsonFile } from "./jsonfile.js";
  * `project_file` echo before the start. It is signed and stays valid for an
  * hour, so a restart within that hour can still use it. This file is not part
  * of the diagnostics bundle, which is what keeps a signed link out of an issue.
+ *
+ * What was read from that link is kept too, because the link is dead an hour
+ * after the start and a restart later than that had nothing left to read
+ * (issue #295).
  */
 
 const SCHEMA_VERSION = 1;
@@ -161,6 +165,45 @@ export function recallCloudFile(printerId, jobName) {
         expiresAt: Number.isFinite(link.expiresAt) ? link.expiresAt : null,
         md5: typeof link.md5 === "string" && link.md5 ? link.md5 : null,
     };
+}
+
+/**
+ * Records the slice info of the running job, when it was read from the job's
+ * cloud link.
+ *
+ * The link is signed for an hour and a cloud print from Bambu Studio 2.9.2 or
+ * newer has no copy on the stick, so a restart of the service later than an
+ * hour into such a print found nothing to read and booked nothing. A file read
+ * from the stick is not kept: its path is, and it is read again.
+ *
+ * Only for a job whose start is recorded, for the reason `rememberSlicedFile()`
+ * gives.
+ *
+ * @param {string} printerId - the printer's serial
+ * @param {object} sliceInfo - what `fetchSliceInfo()` returned
+ */
+export function rememberSliceInfo(printerId, sliceInfo) {
+    const entry = load()[printerId];
+    if (!entry || typeof entry.startedAt !== "number" || !sliceInfo) return;
+    entry.sliceInfo = sliceInfo;
+    persist();
+}
+
+/**
+ * The slice info recorded for a printer's job, if it is the same job and
+ * recent. Dropped unless it has the parts the booking reads, like the slots in
+ * `recallPrintSlots()`.
+ *
+ * @param {string} printerId - the printer's serial
+ * @param {string|null} jobName - `subtask_name` the printer reports now
+ * @returns {object|null}
+ */
+export function recallSliceInfo(printerId, jobName) {
+    const info = currentEntry(printerId, jobName)?.sliceInfo;
+    if (!info || typeof info !== "object") return null;
+    if (!Array.isArray(info.filaments) || !Number.isFinite(info.totalLayers)) return null;
+    const usable = info.filaments.every(f => f && Number.isInteger(f.index) && Number.isFinite(f.used_g));
+    return usable ? info : null;
 }
 
 /**

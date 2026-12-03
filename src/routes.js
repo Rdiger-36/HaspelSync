@@ -43,7 +43,7 @@ import {
 } from "./spoolman.js";
 import { calcFullConsumption, calcPartialConsumption, completedLayerIndex, testFtpsConnection, resolveSliceSlots, orderedAmsSlots, printStageName, isPreparingStage, splitAtRefills, SLICE_FETCH_ATTEMPTS } from "./gcode.js";
 import { consumptionCandidate, matchConsumption } from "./ams.js";
-import { setupMqtt, closeMqtt, broadcastSlotUpdate, broadcastSSE, testMqttConnection, resetOfflineBackoff, ACTIVE_STATES, printResultCleared, loadSliceInfo, ensureSliceInfo, sliceFetchFailure, runningPrint, rememberedSlotCandidates, emptiedPrintSlots, markHolderSwaps, holderFilamentView, chooseFilamentSpool, clearFilamentSpool, bookFilamentLater } from "./mqtt.js";
+import { setupMqtt, closeMqtt, broadcastSlotUpdate, broadcastSSE, testMqttConnection, resetOfflineBackoff, ACTIVE_STATES, printResultCleared, loadSliceInfo, ensureSliceInfo, sliceFetchFailure, sliceFetchKind, runningPrint, rememberedSlotCandidates, emptiedPrintSlots, markHolderSwaps, holderFilamentView, chooseFilamentSpool, clearFilamentSpool, bookFilamentLater } from "./mqtt.js";
 import { getMappings, setMapping, clearMapping, clearPrinterMappings } from "./mappings.js";
 import {
     claimSlotLocation,
@@ -786,7 +786,7 @@ export function registerRoutes(app, printers) {
                 final: (lookup.attempt || 1) >= SLICE_FETCH_ATTEMPTS,
                 // What the hint behind the card's line is about: a login the
                 // printer did not answer, or a file none of the paths held
-                kind: lookup.error ? "connection" : "missing",
+                kind: sliceFetchKind(lookup, printer.joinedRunning),
                 reason: sliceFetchFailure(lookup),
             }
             : null;

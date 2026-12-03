@@ -2869,12 +2869,15 @@ document.addEventListener("DOMContentLoaded", () => {
         // so quietly, after the last one in red: nothing will be booked, and a
         // job that ran with a bare name used to say that only in its summary.
         // A login the printer did not answer is its own sentence: that is the
-        // printer's file transfer, not a file, and the fix is another one.
+        // printer's file transfer, not a file, and the fix is another one. So
+        // are a print found already running and a cloud link that expired:
+        // "no sliced file" about those sent people looking at their stick
+        // (issue #295).
         if (active && printData.sliceFetch && !noStorage) {
             const lookup = printData.sliceFetch;
-            const kind = lookup.kind === "connection" ? "connection" : "missing";
+            const kind = LOOKUP_LINE[lookup.kind] ? lookup.kind : "missing";
             if (lookup.final) {
-                html += `<p class="gc-card-lookup gc-required" title="${escapeHtml(lookup.reason)}">${escapeHtml(t(kind === "connection" ? "dashboard.print.noFileTransfer" : "dashboard.print.noSlicedFile"))}${helpButton(kind)}</p>`;
+                html += `<p class="gc-card-lookup gc-required" title="${escapeHtml(lookup.reason)}">${escapeHtml(t(LOOKUP_LINE[kind]))}${helpButton(kind)}</p>`;
             } else {
                 // Attempt 0 is the look before the print ran, which does not count
                 const text = lookup.attempt
@@ -3009,6 +3012,8 @@ document.addEventListener("DOMContentLoaded", () => {
             // A summary with a note and no rows at all is a print that had no
             // sliced file: nothing was booked because nothing could be read
             const noFile = !!summary?.note && !summary.rows?.length;
+            // Why, in the reader's language, when the server named it
+            const noFileWhy = summary?.reason ? t(`dashboard.result.reason.${summary.reason}`) : summary?.note;
             // Filaments swapped onto the holder by hand that still wait for a
             // spool, which is something the user can do now rather than a
             // result to read
@@ -3017,7 +3022,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const label = pending
                 ? { text: `⚠ ${t("dashboard.result.choosePending", { count: pending })}`, className: "gc-card-partly", title: t("dashboard.result.choosePendingTitle") }
                 : noFile
-                ? { text: `✖ ${t("dashboard.result.noSlicedFile")}`, className: "gc-card-unbooked", title: `${summary.note} ${t("dashboard.result.openReport")}` }
+                ? { text: `✖ ${t("dashboard.result.noSlicedFile")}`, className: "gc-card-unbooked", title: `${noFileWhy} ${t("dashboard.result.openReport")}` }
                 : nothingUsed
                     ? { text: t("dashboard.result.nothingToBook"), className: "gc-card-nothing", title: t("dashboard.result.nothingToBookTitle") }
                     : !rows.length || booked === rows.length
@@ -3214,6 +3219,16 @@ document.addEventListener("DOMContentLoaded", () => {
         connection: { steps: 4, url: "https://github.com/Rdiger-36/HaspelSync/blob/main/docs/troubleshooting.md#the-printer-does-not-answer-the-file-transfer" },
         missing:    { steps: 4, url: "https://github.com/Rdiger-36/HaspelSync/blob/main/docs/troubleshooting.md#no-sliced-file-on-a-p2s-h2-or-x2d" },
         storage:    { steps: 2, url: "https://github.com/Rdiger-36/HaspelSync/blob/main/docs/troubleshooting.md#no-sliced-file-on-a-p2s-h2-or-x2d" },
+        joined:     { steps: 3, url: "https://github.com/Rdiger-36/HaspelSync/blob/main/docs/troubleshooting.md#a-print-that-was-already-running" },
+        cloudExpired: { steps: 2, url: "https://github.com/Rdiger-36/HaspelSync/blob/main/docs/troubleshooting.md#a-cloud-print-sent-from-bambu-studio-292-or-newer" },
+    };
+
+    /** The line on the print card per kind of lookup problem, once nothing will be booked. */
+    const LOOKUP_LINE = {
+        connection: "dashboard.print.noFileTransfer",
+        missing: "dashboard.print.noSlicedFile",
+        joined: "dashboard.print.joinedRunning",
+        cloudExpired: "dashboard.print.cloudExpired",
     };
 
     /**
@@ -3225,7 +3240,7 @@ document.addEventListener("DOMContentLoaded", () => {
      * service had hung on 2026-10-02 was rebooted for a file name that was
      * right all along, because the card could not tell the two apart.
      *
-     * @param {string} kind - `connection`, `missing` or `storage`
+     * @param {string} kind - `connection`, `missing`, `storage`, `joined` or `cloudExpired`
      * @param {string|null} reason - what the printer answered, from `/api/print`
      */
     function showLookupHelpDialog(kind, reason) {
@@ -3234,7 +3249,9 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("lookup-help-title").textContent = t(`dashboard.print.help.${help}.title`);
 
         let html = `<p>${escapeHtml(t(`dashboard.print.help.${help}.intro`))}</p>`;
-        if (reason && help !== "storage") html += `<pre class="gc-help-reason">${escapeHtml(reason)}</pre>`;
+        // Only where the intro leads up to the printer's answer. A missed start
+        // and an expired link are not something the printer answered.
+        if (reason && (help === "connection" || help === "missing")) html += `<pre class="gc-help-reason">${escapeHtml(reason)}</pre>`;
         html += "<ol>";
         for (let n = 1; n <= LOOKUP_HELP[help].steps; n++) {
             html += `<li>${escapeHtml(t(`dashboard.print.help.${help}.step${n}`))}</li>`;
@@ -3296,7 +3313,16 @@ document.addEventListener("DOMContentLoaded", () => {
         if (summary.printError) {
             html += `<p class="gc-required">${escapeHtml(printErrorLine(summary))}</p>`;
         }
-        if (summary.note) {
+        // The reason in the reader's language when the server named one. A
+        // missed start and an expired link get the i the card had while the
+        // print ran, which is gone by now; the other two quote the printer's
+        // answer, and that answer is in the log, not in the summary.
+        if (summary.reason) {
+            const help = summary.reason === "joined" || summary.reason === "cloudExpired"
+                ? ` <button type="button" class="gc-card-help" data-summary-help="${summary.reason}" title="${escapeHtml(t("dashboard.print.helpButton"))}" aria-label="${escapeHtml(t("dashboard.print.helpButton"))}">i</button>`
+                : "";
+            html += `<p class="gc-required">${escapeHtml(t(`dashboard.result.reason.${summary.reason}`))}${help}</p>`;
+        } else if (summary.note) {
             html += `<p class="gc-required">${escapeHtml(summary.note)}</p>`;
         }
 
@@ -3392,6 +3418,9 @@ document.addEventListener("DOMContentLoaded", () => {
                     color: row.color, colors: row.colors, status: "pending",
                 });
             });
+        }
+        for (const button of content.querySelectorAll("[data-summary-help]")) {
+            button.addEventListener("click", () => showLookupHelpDialog(button.dataset.summaryHelp, null));
         }
         document.getElementById("print-summary-close").onclick = () => dialog.close();
         dialog.showModal();

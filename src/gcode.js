@@ -358,6 +358,8 @@ export function matchesMd5(buf, md5) {
 async function downloadCloudFile(printer, link, record) {
     if (!cloudLinkUsable(link, Date.now())) {
         record.cloudError = `the job's cloud link expired at ${new Date(link.expiresAt).toISOString()}`;
+        // Its own kind on the print card, see sliceFetchKind() in mqtt.js
+        record.cloudExpired = true;
         return null;
     }
     try {

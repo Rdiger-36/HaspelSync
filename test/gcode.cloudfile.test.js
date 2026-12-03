@@ -156,6 +156,8 @@ test("an expired cloud link is not fetched, and without a link a refused login s
     const sliceInfo = await fetchSliceInfo(printer, "Cube", null, null, { startedAt: Date.now(), cloudFile: { url: "http://127.0.0.1:9/job.3mf", expiresAt: Date.now() - 1, md5: null } });
     assert.equal(sliceInfo, null);
     assert.match(printer.lastSliceFetch.cloudError, /expired at/);
+    // Its own line on the print card, see sliceFetchKind()
+    assert.equal(printer.lastSliceFetch.cloudExpired, true);
 
     await assert.rejects(fetchSliceInfo(printer, "Cube", null, null, { startedAt: Date.now() }));
 });

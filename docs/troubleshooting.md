@@ -114,9 +114,28 @@ The printer announces such a job with the link it downloads it from, and when no
 [LOG] Bambu Lab X1C - [Print] The sliced file is not on the printer, read it from the cloud link of the job instead, 20.8 MB
 ```
 
-The link is valid for an hour after the start. A restart of the service later than that, or a link the cloud refuses, ends with the reason after the usual line: "No sliced file on the printer under ..., and the job's cloud link expired at ...". The link itself is never written to the log, and it is kept in `printstate.json` only, which is not part of the diagnostics export.
+The link is valid for an hour after the start. Once the file has been read from it, what was read is kept in `printstate.json` as well, so a restart of the service later in the print still books it:
+
+```
+[LOG] Bambu Lab X1C - [Print] Slice info read from the cloud download before the restart: 2 filament(s), 180 layers, layers weighed from the G-code for 2 filament(s)
+```
+
+A restart later than an hour into the print, before the file was read once, or a link the cloud refuses, ends with the reason after the usual line: "No sliced file on the printer under ..., and the job's cloud link expired at ...". The print card then reads "The cloud link of this print has expired and the printer has no copy". The link itself is never written to the log, and it is kept in `printstate.json` only, which is not part of the diagnostics export.
 
 The i at the end of the line on the print card opens the same advice in the Web UI, with the printer's answer as the log has it.
+
+### A print that was already running
+
+The printer names the file of a print and the cloud link it came with once, when the job is sent. When the service connects after that, after a restart of the service or its container or while the printer was offline at the start, that message is gone, and the log says so right after the connection:
+
+```
+[LOG] Bambu Lab X1C - [Print] "02_Lid" was already running when the connection was made, so its start and the cloud link it may have come with were missed
+[LOG] Bambu Lab X1C - [Print] Print running: "02_Lid", fetching slice info via FTPS...
+```
+
+A print sent over the LAN is still found on the stick. A cloud print from Bambu Studio 2.9.2 or newer never reaches it, so nothing can be booked for it: the print card reads "This print was already running when this service connected", and the report of the print says the same. The next print is tracked as usual.
+
+This is not what a restart during a print the service saw begin does. The start, the slots, the path of the sliced file and, for a cloud print, what was read from its link are kept in `printstate.json` until the print ends, and the log says "Found "..." already running" instead.
 
 ## The printer does not answer the file transfer
 

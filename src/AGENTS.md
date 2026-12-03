@@ -26,7 +26,7 @@ and `../starting.js`) or the Express app wiring itself (`../backend.js`).
 | `spoolman.js` | Every Spoolman HTTP call. No other module talks to Spoolman directly. |
 | `mappings.js` | Manual AMS-slot → Spoolman-spool assignments, persisted to `printers/mappings.json`. |
 | `presets.js` | The slicer preset names learned from the sliced file, keyed by the `P` hash a chipless slot reports as `tray_info_idx`, persisted to `printers/presets.json` and read once on first use. What turns "PLA · custom preset" into the preset's name and manufacturer. |
-| `printstate.js` | When the running print of each printer started, and the slots it runs from (the mapping, the AMS refills and the spool last seen in each slot), persisted to `printers/printstate.json` so a restart mid print keeps the clock and books a refill as if nothing had happened. Written only when one of them changes. Forgotten when the print ends, and a stored start older than a week is not trusted. |
+| `printstate.js` | When the running print of each printer started, and the slots it runs from (the mapping, the AMS refills and the spool last seen in each slot), persisted to `printers/printstate.json` so a restart mid print keeps the clock and books a refill as if nothing had happened. A cloud print also keeps the slice info read from its link there, because the link is dead an hour after the start (issue #295). Written only when one of them changes. Forgotten when the print ends, and a stored start older than a week is not trusted. |
 | `jsonfile.js` | `readJsonFile()` and `writeJsonFile()`: a missing file reads as empty, any other failure is logged, and the write goes through a temporary file plus rename. Shared by `mappings.js`, `presets.js`, `printstate.js` and `apikeys.js`. |
 | `routes.js` | All Express handlers, registered by `registerRoutes(app, printers)`. |
 | `openapi.js` | The API as an OpenAPI 3.0 document, served at `/api/openapi.json` and rendered by the API page of the Web UI. Written by hand next to the routes; `test/openapi.test.js` holds it to the routes the app registers, in both directions. |
@@ -445,6 +445,13 @@ build their Spoolman payload from.
   url is signed: it goes to `printstate.json` for a restart within its hour,
   never into a log line, and `lastSliceFetch.path` reads `CLOUD_FILE_PATH`
   instead, which `ensureSliceInfo()` does not remember as an FTPS path.
+- **A print that books nothing names why.** `sliceFetchKind()` turns the last
+  lookup into `connection`, `cloudExpired`, `joined` or `missing`, for the
+  card's line, the summary's `reason` and the help dialog. `joined` is a print
+  already active on the first report of a connection (`stateSeenOnConnection`,
+  reset on every connect) that no echo and no recalled start account for: its
+  `project_file` echo went unheard, so a cloud print has no link and no file
+  (issue #295).
 - **`printer.blockMqttUpdates` serialises message handling.** Messages arriving
   during processing are dropped, not queued.
 

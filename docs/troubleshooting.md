@@ -114,7 +114,9 @@ The printer announces such a job with the link it downloads it from, and when no
 [LOG] Bambu Lab X1C - [Print] The sliced file is not on the printer, read it from the cloud link of the job instead, 20.8 MB
 ```
 
-The link is valid for an hour after the start. Once the file has been read from it, what was read is kept in `printstate.json` as well, so a restart of the service later in the print still books it:
+Not every printer leaves the stick out. With **Save sent files to external storage** switched on in the printer's settings, the printer writes a cloud print onto the stick as well, and the service finds it there like any other. Confirmed on a P2S and an H2C. Whether the option is on differs from printer to printer and not every installation has touched it, so check it on the printer's screen when cloud prints are not found on the stick.
+
+The link is valid for an hour after the start. Once the file has been read from it, what was read is kept in `printstate.json` as well, so a restart of the service later in the print still books it. **Keep the slice info of a cloud print** in the advanced part of the Tracking card, on by default, switches this off; only the link is kept then:
 
 ```
 [LOG] Bambu Lab X1C - [Print] Slice info read from the cloud download before the restart: 2 filament(s), 180 layers, layers weighed from the G-code for 2 filament(s)
@@ -133,9 +135,9 @@ The printer names the file of a print and the cloud link it came with once, when
 [LOG] Bambu Lab X1C - [Print] Print running: "02_Lid", fetching slice info via FTPS...
 ```
 
-A print sent over the LAN is still found on the stick. A cloud print from Bambu Studio 2.9.2 or newer never reaches it, so nothing can be booked for it: the print card reads "This print was already running when this service connected", and the report of the print says the same. The next print is tracked as usual.
+A print sent over the LAN is still found on the stick. A cloud print from Bambu Studio 2.9.2 or newer reaches it only when **Save sent files to external storage** is switched on in the printer's settings, see above. Without it nothing can be booked for such a print: the print card reads "This print was already running when this service connected", and the report of the print says the same. The next print is tracked as usual.
 
-This is not what a restart during a print the service saw begin does. The start, the slots, the path of the sliced file and, for a cloud print, what was read from its link are kept in `printstate.json` until the print ends, and the log says "Found "..." already running" instead.
+This is not what a restart during a print the service saw begin does. The start, the slots, the path of the sliced file and, for a cloud print, what was read from its link (unless **Keep the slice info of a cloud print** is off) are kept in `printstate.json` until the print ends, and the log says "Found "..." already running" instead.
 
 ## The printer does not answer the file transfer
 

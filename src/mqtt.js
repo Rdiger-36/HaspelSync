@@ -179,7 +179,7 @@ export function ensureSliceInfo(printer, jobName, gcodeFile = null, fileName = n
                 printer.currentSliceSource = sliceSource(printer.lastSliceFetch);
                 // The link expires an hour after the start and the stick has
                 // no copy, so a restart later than that would find nothing
-                if (printer.currentSliceSource === "cloud") rememberSliceInfo(printer.id, sliceInfo);
+                if (printer.currentSliceSource === "cloud" && settings.KEEP_CLOUD_SLICE_INFO) rememberSliceInfo(printer.id, sliceInfo);
                 console.log(printer.name, printer.logFilePath, `[Print] Slice info loaded: ${describeSliceInfo(sliceInfo)}`);
             } else {
                 console.log(printer.name, printer.logFilePath, `[Print] ${sliceFetchFailure(printer.lastSliceFetch)}, ${sliceFetchOutlook(printer.lastSliceFetch)}`);
@@ -854,7 +854,8 @@ export async function handlePrintStateChange(printer, print) {
             // The link is signed for an hour, and a cloud print has no copy on
             // the stick. What the process before read from it is all a restart
             // later than that has left, see rememberSliceInfo() in printstate.js
-            const cached = recallSliceInfo(printer.id, jobName);
+            // Switched off, a copy written before is not used either
+            const cached = settings.KEEP_CLOUD_SLICE_INFO ? recallSliceInfo(printer.id, jobName) : null;
             if (cached) {
                 printer.currentSliceInfo = cached;
                 printer.currentSliceSource = "cloud";

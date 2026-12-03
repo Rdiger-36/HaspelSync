@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 import { handlePrintStateChange, notePrintCommand, sliceFetchKind, unbookedNote } from "../src/mqtt.js";
 import { rememberPrintStart, rememberSliceInfo, recallSliceInfo, forgetPrintStart } from "../src/printstate.js";
+import { settings } from "../src/settings.js";
 
 // Issue #295: the container restarted during an X1C cloud print, the first
 // report already said RUNNING, the project_file echo with the cloud link had
@@ -153,4 +154,24 @@ test("stored slice info that does not have the shape it was written in is droppe
     assert.deepEqual(recallSliceInfo("UNBOOKED", "Mask"), SLICE_INFO);
     assert.equal(recallSliceInfo("UNBOOKED", "Another job"), null);
     forgetPrintStart("UNBOOKED");
+});
+
+test("switched off, the slice info kept before a restart is not used", async () => {
+    const stored = settings.KEEP_CLOUD_SLICE_INFO;
+    try {
+        const before = printer();
+        await handlePrintStateChange(before, { gcode_state: "IDLE" });
+        await handlePrintStateChange(before, { gcode_state: "RUNNING", subtask_name: "Mask", layer_num: 1 });
+        rememberSliceInfo("UNBOOKED", SLICE_INFO);
+
+        settings.KEEP_CLOUD_SLICE_INFO = false;
+        const after = printer();
+        await handlePrintStateChange(after, { gcode_state: "RUNNING", subtask_name: "Mask", layer_num: 60 });
+        assert.equal(after.currentSliceSource ?? null, null);
+        assert.notDeepEqual(after.currentSliceInfo, SLICE_INFO);
+        await after.sliceFetchInFlight?.promise.catch(() => {});
+    } finally {
+        settings.KEEP_CLOUD_SLICE_INFO = stored;
+        forgetPrintStart("UNBOOKED");
+    }
 });

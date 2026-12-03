@@ -116,6 +116,14 @@ export const SETTINGS_SCHEMA = {
         label: "Assign 3rd party spools automatically",
         description: "Links a spool without an RFID tag to the one Spoolman spool of the same material and colour, when there is exactly one that carries no tag and sits in no other slot. With two or more the slot waits for a choice in the Web UI. Nothing is created in Spoolman.",
     },
+    KEEP_CLOUD_SLICE_INFO: {
+        type: "boolean",
+        default: true,
+        group: "tracking",
+        advanced: true,
+        label: "Keep the slice info of a cloud print",
+        description: "Keeps what was read from a cloud print's sliced file in printers/printstate.json until the print ends, so a restart of the service more than an hour into the print still books it. The cloud link the file comes from is valid for an hour only. Switched off, only the link is kept, and such a restart books nothing.",
+    },
     PRINT_RESET_MINUTES: {
         type: "integer",
         default: 10,

@@ -8,14 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/x-icon" href="favicon.ico">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
-    <script>
-      // Applies the stored theme before the first paint so page changes do not flash.
-      try {
-        if (localStorage.getItem("dark-mode") === "true") {
-          document.documentElement.classList.add("dark-mode");
-        }
-      } catch (error) { /* Storage blocked: stay in light mode. */ }
-    </script>
+    <script src="theme.js"></script>
     <script src="i18n.js"></script>
     <script src="i18n/all.js"></script>
 </head>
@@ -115,10 +108,11 @@
                                         <span data-i18n="settings.ui.theme">Theme</span><span class="pill pill-gcode" data-i18n="settings.ui.thisBrowser">this browser</span>
                                     </label>
                                     <select id="ui-theme">
+                                        <option value="system" data-i18n="settings.ui.themeSystem">System</option>
                                         <option value="light" data-i18n="settings.ui.themeLight">Light</option>
                                         <option value="dark" data-i18n="settings.ui.themeDark">Dark</option>
                                     </select>
-                                    <small data-i18n="settings.ui.themeHelp">The same switch as the moon in the menu bar, kept per browser.</small>
+                                    <small data-i18n="settings.ui.themeHelp">The same switch as the theme button in the menu bar, kept per browser. System follows your device.</small>
                                 </div>
                             </div>
                         </div>

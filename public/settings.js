@@ -1370,26 +1370,18 @@ function setupLanguageField() {
 }
 
 /**
- * The theme field of the Web UI card, the moon of the menu bar as a select.
- *
- * It does not switch the theme itself: it clicks the moon, which owns the
- * class on <html>, its own icon and the stored choice, so the two can never
- * disagree. And when the moon is clicked, the field follows; its listener runs
- * after the one of menu.js, so it reads the state the click left behind.
+ * The theme field of the Web UI card, mirroring the theme switch in the menu
+ * bar through the shared THEME module so both controls always agree.
  */
 function setupThemeField() {
     const select = document.getElementById("ui-theme");
-    const toggle = document.getElementById("dark-mode-toggle");
-    if (!select || !toggle) return;
+    if (!select) return;
 
-    const isDark = () => document.documentElement.classList.contains("dark-mode");
-    const follow = () => { select.value = isDark() ? "dark" : "light"; };
+    const follow = () => { select.value = window.THEME.mode(); };
     follow();
 
-    select.addEventListener("change", () => {
-        if ((select.value === "dark") !== isDark()) toggle.click();
-    });
-    toggle.addEventListener("click", follow);
+    select.addEventListener("change", () => window.THEME.set(select.value));
+    window.THEME.onChange(follow);
 }
 
 /** Reads every field back out of the form, in the type the backend expects. */

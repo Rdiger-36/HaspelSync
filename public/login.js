@@ -1,45 +1,18 @@
 // The login page. Deliberately standalone: it is one of the few files served
 // before anybody is logged in, so it imports nothing from the rest of the UI.
-// The translation layer is the exception: the page loads it in its head like
-// every other page, and `t` is read off the global scope.
-
-// The moon and the sun of the theme button, the same drawings as in menu.js.
-// Copied rather than shared, for the reason above: this page cannot load that
-// script.
-const LIGHT_MODE_ICON = `
-    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
-        <path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a8.5 8.5 0 1 0 11.1 11.1z" fill="currentColor"/>
-    </svg>`;
-const DARK_MODE_ICON = `
-    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
-        <path d="M12 1.8v3.2M12 19v3.2M1.8 12H5M19 12h3.2M4.8 4.8l2.2 2.2M17 17l2.2 2.2M4.8 19.2 7 17M17 7l2.2-2.2"
-              fill="none" stroke="#f0932b" stroke-width="2.2" stroke-linecap="round"/>
-        <circle cx="12" cy="12" r="5.2" fill="#f9ca24" stroke="#f0932b" stroke-width="1.2"/>
-    </svg>`;
+// The theme and translation scripts are the exceptions: the page loads both in
+// its head like every other page, and `THEME` and `t` are read off the global
+// scope.
 
 /**
- * The theme button of this page's bar. The inline script in the head already
- * put the class on <html> before the first paint; here the icon and the
- * button only catch up with it, the way menu.js does on every other page.
+ * Wires the theme button of this page's bar to the shared theme module, the
+ * same way menu.js does on every other page.
  */
 function setupDarkMode() {
-    const root = document.documentElement;
-    const button = document.getElementById("dark-mode-toggle");
-    const icon = document.getElementById("dark-mode-icon");
-    if (!button || !icon) return;
-
-    icon.innerHTML = root.classList.contains("dark-mode") ? DARK_MODE_ICON : LIGHT_MODE_ICON;
-    setTimeout(() => root.classList.add("transition-enabled"), 100);
-
-    button.addEventListener("click", () => {
-        const enabled = root.classList.toggle("dark-mode");
-        icon.innerHTML = enabled ? DARK_MODE_ICON : LIGHT_MODE_ICON;
-        try {
-            localStorage.setItem("dark-mode", enabled);
-        } catch {
-            // Storage blocked: the theme lasts for this page only
-        }
-    });
+    THEME.bindToggle(
+        document.getElementById("dark-mode-toggle"),
+        document.getElementById("dark-mode-icon"),
+    );
 }
 
 /**

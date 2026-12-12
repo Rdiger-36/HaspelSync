@@ -55,6 +55,7 @@ const PUBLIC_PATHS = new Set([
     "/favicon.svg",
     "/favicon.ico",
     "/apple-touch-icon.png",
+    "/theme.js",
     "/i18n.js",
     "/i18n/all.js",
     "/api/auth/state",

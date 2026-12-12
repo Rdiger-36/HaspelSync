@@ -26,8 +26,8 @@ I18N.register("de", "Deutsch", {
     "menu.server": "Server",
     "menu.settings": "Einstellungen",
     "menu.showOnDashboard": "Auf dem Dashboard anzeigen",
-    "menu.theme": "Heller und dunkler Modus",
-    "menu.themeToggle": "Dunklen Modus umschalten",
+    "menu.theme": "Darstellung: {mode}",
+    "menu.themeToggle": "Darstellung wechseln, aktuell {mode}",
     "menu.updateAvailable": "Update verfügbar: {latest}",
 
     // Dashboard
@@ -806,8 +806,9 @@ I18N.register("de", "Deutsch", {
     "settings.ui.languageHelp": "Die Sprache der Seiten, gilt sofort und wird pro Browser gemerkt. Logzeilen und alles, was die API liefert, bleiben Englisch.",
     "settings.ui.theme": "Darstellung",
     "settings.ui.themeDark": "Dunkel",
-    "settings.ui.themeHelp": "Derselbe Schalter wie der Mond in der Menüleiste, pro Browser gemerkt.",
+    "settings.ui.themeHelp": "Derselbe Schalter wie das Symbol in der Menüleiste, pro Browser gemerkt. System folgt dem Gerät.",
     "settings.ui.themeLight": "Hell",
+    "settings.ui.themeSystem": "System",
     "settings.ui.thisBrowser": "dieser Browser",
     "settings.ui.title": "Web UI",
     "settings.unknown": "unbekannt",

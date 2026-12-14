@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { handlePrintStateChange, notePrintCommand, sliceFetchKind, unbookedNote } from "../src/mqtt.js";
-import { rememberPrintStart, rememberSliceInfo, recallSliceInfo, forgetPrintStart } from "../src/printstate.js";
+import { rememberPrintStart, rememberSliceInfo, recallSliceInfo, recallSliceSource, forgetPrintStart } from "../src/printstate.js";
 import { settings } from "../src/settings.js";
 
 // Issue #295: the container restarted during an X1C cloud print, the first
@@ -142,6 +142,26 @@ test("a restart during a cloud print takes the slice info read before it, and wa
     // Ended, and the next print of the same name reads its own file
     forgetPrintStart("UNBOOKED");
     assert.equal(recallSliceInfo("UNBOOKED", "Mask"), null);
+});
+
+test("a file uploaded during a print survives a restart, even with the cloud copy switched off", async () => {
+    const before = printer();
+    await handlePrintStateChange(before, { gcode_state: "IDLE" });
+    await handlePrintStateChange(before, { gcode_state: "RUNNING", subtask_name: "Mask", layer_num: 1 });
+    rememberSliceInfo("UNBOOKED", SLICE_INFO, "upload");
+    assert.equal(recallSliceSource("UNBOOKED", "Mask"), "upload");
+
+    const kept = settings.KEEP_CLOUD_SLICE_INFO;
+    settings.KEEP_CLOUD_SLICE_INFO = false;
+    try {
+        const after = printer();
+        await handlePrintStateChange(after, { gcode_state: "RUNNING", subtask_name: "Mask", layer_num: 60 });
+        assert.deepEqual(after.currentSliceInfo, SLICE_INFO);
+        assert.equal(after.currentSliceSource, "upload");
+    } finally {
+        settings.KEEP_CLOUD_SLICE_INFO = kept;
+        forgetPrintStart("UNBOOKED");
+    }
 });
 
 test("stored slice info that does not have the shape it was written in is dropped", () => {

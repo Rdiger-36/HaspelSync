@@ -162,41 +162,9 @@ export async function fetchSliceInfo(printer, jobName, gcodeFile = null, fileNam
         }
 
         const zip = new AdmZip(buf);
-        trace("gcode", printer.name, printer.logFilePath,
-            `[Print] Archive entries: ${JSON.stringify(zip.getEntries().map(e => e.entryName))}`);
-
-        const entry = zip.getEntry("Metadata/slice_info.config");
-        if (!entry) {
-            debug("gcode", printer.name, printer.logFilePath,
-                "[Print] The archive carries no Metadata/slice_info.config");
-            return null;
-        }
-
-        // The whole archive is already in memory, so the second entry costs
-        // nothing on the wire. It is the only place the colour set of a multi
-        // colour filament appears: slice_info.config keeps one colour per
-        // filament, the first of the set. Missing on older slicers, and then
-        // the single colour is all there is, exactly as before.
-        const settings = zip.getEntry("Metadata/project_settings.config");
-        if (!settings) {
-            // Older slicers do not write it, and then the single colour per
-            // filament is all there is. Worth naming, because it is what a
-            // multi colour spool matching as a plain one comes down to.
-            debug("gcode", printer.name, printer.logFilePath,
-                "[Print] No project_settings.config, so no multi colour sets for this print");
-        }
-
-        const parsed = parseSliceInfo(
-            entry.getData().toString("utf8"),
-            settings ? settings.getData().toString("utf8") : null,
-        );
-        // A MakerWorld model printed through one of its print profiles is
-        // named after the profile in every report, "0.2mm layer, 2 walls, 15%
-        // infill". The model's own title is in the file and nowhere else.
-        const model = zip.getEntry("3D/3dmodel.model");
-        const modelNames = model ? parseModelNames(model.getData().toString("utf8")) : null;
-        parsed.modelTitle = modelNames ? modelTitleFor(jobName, modelNames) : null;
-        parsed.extrusion = await readPlateExtrusion(zip, gcodeFile, parsed, printer);
+        const read = await parseSlicedArchive(printer, zip, jobName, gcodeFile);
+        if (!read) return null;
+        const { parsed, modelNames } = read;
         record.sliceInfo = true;
 
         // So the next lookup that meets this file again reads nothing, see
@@ -221,6 +189,58 @@ export async function fetchSliceInfo(printer, jobName, gcodeFile = null, fileNam
         // The wait before the next attempt counts from here, see sliceFetchRetryDue()
         record.endedAt = Date.now();
     }
+}
+
+/**
+ * Reads the slice info out of a sliced file that is already in memory: the
+ * filaments and the layers from `slice_info.config`, the colour sets from
+ * `project_settings.config`, the model's title and the consumption per layer
+ * from the plate's G-code. Shared by the lookup on the printer and the file
+ * somebody uploads on the dashboard, so both are read the same way.
+ *
+ * @param {object} printer - the printer, for the log
+ * @param {AdmZip} zip - the opened 3MF
+ * @param {string|null} jobName - the job's name, for the model title
+ * @param {string|null} gcodeFile - `gcode_file` of the job, which names the plate
+ * @returns {Promise<{parsed: object, modelNames: object|null}|null>} null when the archive is not a sliced file
+ */
+async function parseSlicedArchive(printer, zip, jobName, gcodeFile) {
+    trace("gcode", printer.name, printer.logFilePath,
+        `[Print] Archive entries: ${JSON.stringify(zip.getEntries().map(e => e.entryName))}`);
+
+    const entry = zip.getEntry("Metadata/slice_info.config");
+    if (!entry) {
+        debug("gcode", printer.name, printer.logFilePath,
+            "[Print] The archive carries no Metadata/slice_info.config");
+        return null;
+    }
+
+    // The whole archive is already in memory, so the second entry costs
+    // nothing on the wire. It is the only place the colour set of a multi
+    // colour filament appears: slice_info.config keeps one colour per
+    // filament, the first of the set. Missing on older slicers, and then
+    // the single colour is all there is, exactly as before.
+    const settings = zip.getEntry("Metadata/project_settings.config");
+    if (!settings) {
+        // Older slicers do not write it, and then the single colour per
+        // filament is all there is. Worth naming, because it is what a
+        // multi colour spool matching as a plain one comes down to.
+        debug("gcode", printer.name, printer.logFilePath,
+            "[Print] No project_settings.config, so no multi colour sets for this print");
+    }
+
+    const parsed = parseSliceInfo(
+        entry.getData().toString("utf8"),
+        settings ? settings.getData().toString("utf8") : null,
+    );
+    // A MakerWorld model printed through one of its print profiles is
+    // named after the profile in every report, "0.2mm layer, 2 walls, 15%
+    // infill". The model's own title is in the file and nowhere else.
+    const model = zip.getEntry("3D/3dmodel.model");
+    const modelNames = model ? parseModelNames(model.getData().toString("utf8")) : null;
+    parsed.modelTitle = modelNames ? modelTitleFor(jobName, modelNames) : null;
+    parsed.extrusion = await readPlateExtrusion(zip, gcodeFile, parsed, printer);
+    return { parsed, modelNames };
 }
 
 /**
@@ -579,15 +599,7 @@ async function findSlicedFileByTime(client, printer, tried, running, record) {
     debug("gcode", printer.name, printer.logFilePath,
         `[Print] 3MF files on the printer: ${files.length ? files.map(f => `${f.path} (${new Date(f.modifiedAt).toISOString()})`).join(", ") : "none"}`);
 
-    const identity = running.identity || {};
-    const expected = {
-        jobName: record.jobName,
-        plate: reportedPlate(running.gcodeFile) ?? identity.plate ?? null,
-        layers: Number(running.totalLayers) > 0 ? Number(running.totalLayers) : null,
-        md5: identity.md5 ?? null,
-        modelId: identity.modelId ?? null,
-        profileId: identity.profileId ?? null,
-    };
+    const expected = expectedSlicedFile(record.jobName, running);
 
     const judged = [];
     const buffers = new Map();
@@ -1275,6 +1287,54 @@ function decodeEntities(text) {
  */
 function unescapeXml(text) {
     return decodeEntities(decodeEntities(text));
+}
+
+/**
+ * What the printer reports about its print that a sliced file is checked
+ * against, see `judgeSlicedFile()`.
+ *
+ * @param {string|null} jobName - `subtask_name` of the job
+ * @param {{gcodeFile?: string|null, totalLayers?: number|null, identity?: object|null}} running - see `runningPrint()` in mqtt.js
+ * @returns {{jobName: string|null, plate: number|null, layers: number|null, md5: string|null, modelId: string|null, profileId: string|null}}
+ */
+export function expectedSlicedFile(jobName, running) {
+    const identity = running?.identity || {};
+    return {
+        jobName: jobName ?? null,
+        plate: reportedPlate(running?.gcodeFile ?? null) ?? identity.plate ?? null,
+        layers: Number(running?.totalLayers) > 0 ? Number(running.totalLayers) : null,
+        md5: identity.md5 ?? null,
+        modelId: identity.modelId ?? null,
+        profileId: identity.profileId ?? null,
+    };
+}
+
+/**
+ * Reads a sliced file somebody uploaded on the dashboard for a print whose
+ * file was not found, and checks it against the print the same way a file on
+ * the printer is checked, see `judgeSlicedFile()`. The verdict is returned
+ * rather than acted on: a file the check rules out is still taken when the
+ * person insists, since they may know better than a layer count does.
+ *
+ * @param {object} printer - the printer, for the log
+ * @param {Buffer} buf - the uploaded file
+ * @param {string|null} jobName - `subtask_name` of the job
+ * @param {object} running - see `expectedSlicedFile()`
+ * @returns {Promise<{sliceInfo: object, verdict: {verdict: string, reason: string}}|null>} null when the file is not a sliced 3MF
+ */
+export async function readUploadedSlicedFile(printer, buf, jobName, running) {
+    let zip;
+    try {
+        zip = new AdmZip(buf);
+        zip.getEntries();
+    } catch {
+        return null;
+    }
+    const facts = { ...readSlicedFileFacts(zip), fileMd5: createHash("md5").update(buf).digest("hex") };
+    const verdict = judgeSlicedFile(facts, expectedSlicedFile(jobName, running));
+    const read = await parseSlicedArchive(printer, zip, jobName, running?.gcodeFile ?? null);
+    if (!read) return null;
+    return { sliceInfo: read.parsed, verdict };
 }
 
 /**

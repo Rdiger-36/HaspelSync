@@ -1248,6 +1248,8 @@ export function modelCanDry(model) {
  *   - `n10a`     the AMS 3H of an H3C, unit 32, `product_name` "AMS 3H" in
  *                ha-bambulab's H3C payload. This one carries no number in its
  *                name: the unit id is the module's own `id` field
+ *   - `n11a`     the AMS 3P of a P3C, unit 33 with seven slots. Its module id
+ *                is also read from the module's `id` field
  *
  * A module with another prefix (`ota`, `mc`, `th`, `esp32` and so on) is the
  * printer itself and is left out. A unit id the labels cannot name is left out
@@ -1263,6 +1265,7 @@ export function amsModelsFromVersion(modules) {
         ["n3f/", "AMS 2 Pro"],
         ["n3s/", "AMS HT"],
         ["n10a", "AMS 3H"],
+        ["n11a", "AMS 3P"],
     ];
     const models = {};
     if (!Array.isArray(modules)) return models;

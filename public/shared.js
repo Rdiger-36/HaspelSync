@@ -399,6 +399,11 @@ export const AMS_3H_UNIT_ID = 32;
 export const AMS_3H_LETTER = "E";
 export const AMS_3H_SLOTS = 9;
 
+/** The P3C reports its seven slot AMS 3P as unit 33, separate from the AMS 3H. */
+export const AMS_3P_UNIT_ID = 33;
+export const AMS_3P_LETTER = "F";
+export const AMS_3P_SLOTS = 7;
+
 /**
  * The Spoolman location written for a spool in a slot, and the template it is
  * built from.
@@ -435,7 +440,7 @@ export function isSingleSlotLabel(amsId) {
 
 /**
  * Where a unit stands on the dashboard: the units with numbered slots by
- * letter (`A` to `D`, then `E` for the AMS 3H), then the AMS HT units by
+ * letter (`A` to `D`, then `E` for the AMS 3H and `F` for the AMS 3P), then the AMS HT units by
  * letter, then the holders by number, then anything else by name.
  *
  * Sorted rather than taken in the order of the report: the printer lists its

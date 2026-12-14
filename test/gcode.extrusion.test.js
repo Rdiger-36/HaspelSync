@@ -138,3 +138,61 @@ test("the counter follows tool changes, layers and both extrusion modes", () => 
         2: [3, 8],
     });
 });
+
+test("two colours: the P2S flush of the change counts for the new filament", async () => {
+    const { perLayer } = await load("p2s_two_colours.gcode.3mf");
+    // The change writes M620.10 A1 ... L78.9928 and leaves the flush to the
+    // firmware, so the black layers carry 78.99 mm the G-code never extrudes
+    const metres = perLayer[1].reduce((a, b) => a + b, 0) / 1000;
+    assert.ok(Math.abs(metres - 0.263) < 0.001, `counted ${metres} m`);
+    assert.ok(perLayer[1][6] > 78.99);
+});
+
+test("the counter books the L of M620.10 A1 for the T that follows it", () => {
+    // A change on layer 10 of a 242 change P2S print sliced by Bambu Studio
+    // 2.x, copied as written. Counting these L brought both filaments of
+    // that print to used_m: 19.80 + 31.99 = 51.79 m and 6.30 + 51.51 = 57.81 m
+    const change = [
+        "M620.10 A0 F523.843 L132.209 H0.4 T240 P220 S1",
+        "M620.10 A1 F523.843 L132.209 H0.4 T240 P220 S1",
+        "M620.15 C210",
+        "M620.11 P0 L0 I1 E0",
+        "M620.11 K0 I1 R0",
+        "T0",
+        "M73 E482",
+        ";deretract",
+        ";VG1 E4 F523",
+        ";VG1 E4 F261",
+        "; VFLUSH_START",
+        ";VG1 E41.5 F523",
+        ";VG1 E90.709 F523",
+        "SYNC T10",
+        "; VFLUSH_END",
+    ];
+    const counter = createExtrusionCounter();
+    for (const line of ["T1", "M73 L10", "G1 E2", ...change, "G1 E3"]) counter.line(line);
+    const result = counter.result();
+    assert.equal(result[0][10], 132.209 + 3);
+    assert.equal(result[1][10], 2);
+});
+
+test("a flush the G-code extrudes itself is not counted a second time", () => {
+    const counter = createExtrusionCounter();
+    const lines = [
+        "T0",
+        "M73 L3",
+        "M620.10 A1 F523.843 L132.209 H0.4 T240 P220 S1",
+        "T1",
+        "; FLUSH_START",
+        "G1 E50",
+        "; FLUSH_END",
+        // An L without a T after it, and a T without an L before it
+        "M620.10 A1 F523.843 L40 H0.4 T240 P220 S1",
+        "M620.10 R2",
+        "; VFLUSH_START",
+        "T0",
+        "; VFLUSH_START",
+    ];
+    for (const line of lines) counter.line(line);
+    assert.deepEqual(counter.result(), { 1: [0, 0, 0, 50] });
+});

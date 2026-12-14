@@ -122,7 +122,7 @@ The link is valid for an hour after the start. Once the file has been read from 
 [LOG] Bambu Lab X1C - [Print] Slice info read from the cloud download before the restart: 2 filament(s), 180 layers, layers weighed from the G-code for 2 filament(s)
 ```
 
-A restart later than an hour into the print, before the file was read once, or a link the cloud refuses, ends with the reason after the usual line: "No sliced file on the printer under ..., and the job's cloud link expired at ...". The print card then reads "The cloud link of this print has expired and the printer has no copy". The link itself is never written to the log, and it is kept in `printstate.json` only, which is not part of the diagnostics export.
+A restart later than an hour into the print, before the file was read or with "Keep the slice info of a cloud print" switched off, or a link the cloud refuses, ends with the reason after the usual line: "No sliced file on the printer under ..., and the job's cloud link expired at ...". The print card then reads "The cloud link of this print has expired and the printer has no copy". The link itself is never written to the log, and it is kept in `printstate.json` only, which is not part of the diagnostics export.
 
 The i at the end of the line on the print card opens the same advice in the Web UI, with the printer's answer as the log has it.
 

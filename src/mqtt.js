@@ -509,7 +509,90 @@ export function notePrintCommand(printer, message) {
     } else {
         debug("print", printer.name, printer.logFilePath, `[Print] ${sender} without a slot mapping`);
     }
+
+    if (!repeated && adoptLateCommand(printer, jobName)) {
+        lookAgainForSlicedFile(printer, jobName);
+    }
     return true;
+}
+
+/**
+ * Takes the `project_file` echo for the print that is already running, when
+ * it arrives after the report that started it (issue #295).
+ *
+ * The echo is meant for the next start and is read there, see
+ * `handlePrintStateChange()`. It normally comes a moment before the state
+ * changes, but nothing promises that order, and an echo that came after the
+ * start used to wait for a start that never came: the running print went on
+ * without the cloud link, the file name, the ids and the slots it carries,
+ * and a cloud print with nothing on the stick booked nothing. Only for the
+ * job of the same name, and only what the print does not have yet: the
+ * printer's own `print.mapping` and a link read before a restart stay.
+ *
+ * @param {object} printer - the printer runtime object
+ * @param {string} jobName - `subtask_name` of the echo
+ * @returns {boolean} whether the print should look for its sliced file again with what it was given
+ */
+export function adoptLateCommand(printer, jobName) {
+    if (!ACTIVE_STATES.has(printer.currentGcodeState) || printer.consumptionBooked) return false;
+    if (!jobName || jobName !== printer.currentJobName) return false;
+
+    const taken = [];
+    const cloud = printer.pendingCloudFile;
+    if (cloud && !printer.currentCloudFile) {
+        printer.currentCloudFile = { url: cloud.url, expiresAt: cloud.expiresAt, md5: cloud.md5 };
+        rememberCloudFile(printer.id, printer.currentCloudFile);
+        taken.push("its cloud link");
+    }
+    const file = printer.pendingFileName;
+    if (file && !printer.currentFileName) {
+        printer.currentFileName = file.fileName;
+        taken.push("its file name");
+    }
+    const identity = printer.pendingIdentity;
+    if (identity && !printer.currentIdentity) {
+        printer.currentIdentity = identity;
+        taken.push("its ids");
+    }
+    const mapping = printer.pendingMapping;
+    if (mapping && !printer.currentMapping && !printer.mappingReported) {
+        printer.currentMapping = mapping.slots;
+        rememberPrintSlots(printer.id, { mapping: printer.currentMapping, refills: printer.refills, slotSpools: printer.printSlotSpools });
+        taken.push(`its slots ${JSON.stringify(mapping.slots)}`);
+    }
+    // Spent on this print, so a reprint of the same name started on the
+    // printer's screen does not take them for its own
+    printer.pendingCloudFile = null;
+    printer.pendingFileName = null;
+    printer.pendingIdentity = null;
+    printer.pendingMapping = null;
+
+    if (!taken.length) return false;
+    console.log(printer.name, printer.logFilePath,
+        `[Print] The command for "${jobName}" came after the print had started, taking ${taken.join(", ")} for it`);
+    return !printer.currentSliceInfo && (taken.includes("its cloud link") || taken.includes("its file name"));
+}
+
+/**
+ * Looks for the running print's sliced file once more, after a late echo gave
+ * it a cloud link or a file name, see `adoptLateCommand()`. A lookup that is
+ * still under way finishes first: it started without them.
+ *
+ * Not awaited by the caller, the MQTT handler, which must not wait on FTPS or
+ * a download, see `printer.blockMqttUpdates`.
+ *
+ * @param {object} printer - the printer runtime object
+ * @param {string} jobName - `subtask_name` of the running job
+ */
+function lookAgainForSlicedFile(printer, jobName) {
+    const again = () => {
+        if (printer.currentSliceInfo || printer.currentJobName !== jobName || printer.consumptionBooked) return;
+        console.log(printer.name, printer.logFilePath, `[Print] Looking for the sliced file of "${jobName}" again with what the command named`);
+        fetchSliceInfoForPrint(printer, jobName);
+    };
+    const inFlight = printer.sliceFetchInFlight?.promise;
+    if (inFlight) inFlight.then(again, again);
+    else again();
 }
 
 /**

@@ -333,7 +333,8 @@ build their Spoolman payload from.
   `bookFilamentLater()` once a spool is chosen, until the next print starts.
 - **A unit label is bound to the unit id, never to the order of the units.**
   `convertAMSandSlot()` gives units 0 to 3 `A` to `D`, the AMS 3H of an H3C,
-  unit 32 with nine slots, `E1` to `E9` (issue #262), and the AMS HT units
+  unit 32 with nine slots, `E1` to `E9` (issue #262), the AMS 3P of a P3C,
+  unit 33 with seven slots, `F1` to `F7` (issue #297), and the AMS HT units
   128 to 135 `HT-A` to `HT-H`. The labels are the keys of `mappings.json` and
   the Spoolman locations, so a letter handed out by position would move every
   assignment when a unit is added. An H3C takes further AMS units on its first

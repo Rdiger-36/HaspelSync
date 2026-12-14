@@ -42,6 +42,9 @@ async function fetchJson(url, options) {
         // know, see errorText() in i18n.js
         const error = new Error(globalThis.I18N ? globalThis.I18N.errorText(body, res.status) : (body.error || `HTTP ${res.status}`));
         error.conflict = !!body.conflict;
+        // For a caller that answers one refusal differently from the others
+        error.code = body.code ?? null;
+        error.params = body.params ?? {};
         error.printInFlight = !!body.printInFlight;
         throw error;
     }

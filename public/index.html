@@ -124,6 +124,21 @@
     </div>
   </dialog>
 
+  <!-- The sliced file of a print whose file was not found, uploaded by hand.
+       Opened from the print card while the print runs and from the summary
+       after it ended. Says what file to export, reads it, and asks before it
+       takes a file the check against the print rules out. -->
+  <dialog id="sliced-upload-dialog">
+    <h3 id="sliced-upload-title" data-i18n="dashboard.upload.title">Upload the sliced file</h3>
+    <div id="sliced-upload-content"></div>
+    <input type="file" id="sliced-upload-input" accept=".3mf" hidden>
+    <div class="button-container">
+      <button class="btn" id="sliced-upload-close" data-i18n="dashboard.dialog.close">Close</button>
+      <button class="btn btn-primary" id="sliced-upload-choose" data-i18n="dashboard.upload.choose">Choose file</button>
+      <button class="btn btn-danger" id="sliced-upload-force" data-i18n="dashboard.upload.force" hidden>Use it anyway</button>
+    </div>
+  </dialog>
+
   <dialog id="info-dialog">
     <h3><span id="button-header" style="display: block; text-align: center;"></span></h3>
     <div id="dialog-content"></div>

@@ -26,8 +26,9 @@ and `../starting.js`) or the Express app wiring itself (`../backend.js`).
 | `spoolman.js` | Every Spoolman HTTP call. No other module talks to Spoolman directly. |
 | `mappings.js` | Manual AMS-slot → Spoolman-spool assignments, persisted to `printers/mappings.json`. |
 | `presets.js` | The slicer preset names learned from the sliced file, keyed by the `P` hash a chipless slot reports as `tray_info_idx`, persisted to `printers/presets.json` and read once on first use. What turns "PLA · custom preset" into the preset's name and manufacturer. |
-| `printstate.js` | When the running print of each printer started, and the slots it runs from (the mapping, the AMS refills and the spool last seen in each slot), persisted to `printers/printstate.json` so a restart mid print keeps the clock and books a refill as if nothing had happened. Written only when one of them changes. Forgotten when the print ends, and a stored start older than a week is not trusted. |
-| `jsonfile.js` | `readJsonFile()` and `writeJsonFile()`: a missing file reads as empty, any other failure is logged, and the write goes through a temporary file plus rename. Shared by `mappings.js`, `presets.js`, `printstate.js` and `apikeys.js`. |
+| `printstate.js` | When the running print of each printer started, and the slots it runs from (the mapping, the AMS refills and the spool last seen in each slot), persisted to `printers/printstate.json` so a restart mid print keeps the clock and books a refill as if nothing had happened. A cloud print also keeps the slice info read from its link there, because the link is dead an hour after the start, unless `KEEP_CLOUD_SLICE_INFO` is off (issue #295). Written only when one of them changes. Forgotten when the print ends, and a stored start older than a week is not trusted. |
+| `slicedfiles.js` | What was read about each 3MF on a printer's storage, keyed by serial and path: its facts (plates, layers, titles, ids), its md5 and the parsed slice info per plate, persisted to `printers/slicedfiles.json` and read once on first use. A note counts while the listing shows the file with the same size and time, and a listing drops the notes of files gone from it. What lets the search over older files skip every file it has seen. |
+| `jsonfile.js` | `readJsonFile()` and `writeJsonFile()`: a missing file reads as empty, any other failure is logged, and the write goes through a temporary file plus rename. Shared by `mappings.js`, `presets.js`, `printstate.js`, `slicedfiles.js` and `apikeys.js`. |
 | `routes.js` | All Express handlers, registered by `registerRoutes(app, printers)`. |
 | `openapi.js` | The API as an OpenAPI 3.0 document, served at `/api/openapi.json` and rendered by the API page of the Web UI. Written by hand next to the routes; `test/openapi.test.js` holds it to the routes the app registers, in both directions. |
 | `auth.js` | Who may talk to this service: the signed session cookie of the Web UI password, the lockout after repeated wrong guesses, and the middleware in front of every page and every route. Without a password the pages are open and `/api/` still needs an API key or a request the browser marks as coming from the Web UI. |
@@ -445,6 +446,26 @@ build their Spoolman payload from.
   url is signed: it goes to `printstate.json` for a restart within its hour,
   never into a log line, and `lastSliceFetch.path` reads `CLOUD_FILE_PATH`
   instead, which `ensureSliceInfo()` does not remember as an FTPS path.
+- **A print that books nothing names why.** `sliceFetchKind()` turns the last
+  lookup into `connection`, `cloudExpired`, `joined` or `missing`, for the
+  card's line, the summary's `reason` and the help dialog. `joined` is a print
+  already active on the first report of a connection (`stateSeenOnConnection`,
+  reset on every connect) that no echo and no recalled start account for: its
+  `project_file` echo went unheard, so a cloud print has no link and no file
+  (issue #295).
+- **The pass over older files is the expensive part of a lookup.**
+  `olderFilesDue()` runs it once, on the last attempt, never for a job that
+  came with a cloud link (on the stick from its start, under its name, or not
+  at all; P2S, 2026-12-03: 22 whole downloads before the link), and never with
+  `SEARCH_OLDER_SLICED_FILES` on `off`. On `auto`, the default, it stops after
+  `OLDER_SEARCH_BUDGET_MS` and says so (`record.olderSearchCut`); `always` has
+  no limit. A file is read as little as possible: the notes in
+  `slicedfiles.js` first, then its tail and the entries the tail's central
+  directory points to (`readFileRange()` cuts the download off and logs in
+  again), and whole only when the print's md5 decides or it is the file taken.
+  Every file read is noted, so the next search goes on where this one stopped.
+  `record.olderSearchOff` and `olderSearchCut` carry the skip to the log line,
+  the card and the summary.
 - **`printer.blockMqttUpdates` serialises message handling.** Messages arriving
   during processing are dropped, not queued.
 

@@ -20,10 +20,10 @@ import {
     setSpoolArchived,
     logSpoolmanFailure,
 } from "./spoolman.js";
-import { fetchSliceInfo, calcFullConsumption, calcPartialConsumption, completedLayerIndex, resolveSliceSlots, orderedAmsSlots, decodeStudioMapping, sliceFetchRetryDue, refillsBetween, refillsFromActiveSlot, splitAtRefills, cloudFileLink, CLOUD_FILE_PATH, SLICE_FETCH_RETRY_MS, SLICE_FETCH_ATTEMPTS } from "./gcode.js";
+import { fetchSliceInfo, checkUploadedSlicedFile, readUploadedSliceInfo, calcFullConsumption, calcPartialConsumption, completedLayerIndex, resolveSliceSlots, orderedAmsSlots, decodeStudioMapping, sliceFetchRetryDue, refillsBetween, refillsFromActiveSlot, splitAtRefills, cloudFileLink, CLOUD_FILE_PATH, SLICE_FETCH_RETRY_MS, SLICE_FETCH_ATTEMPTS } from "./gcode.js";
 import { getMapping, getMappings, clearMapping, setMapping, spoolIdsAssignedElsewhere } from "./mappings.js";
 import { learnPresets } from "./presets.js";
-import { rememberPrintStart, recallPrintStart, forgetPrintStart, rememberSlicedFile, recallSlicedFile, rememberCloudFile, recallCloudFile, rememberPrintSlots, recallPrintSlots, rememberFilamentSpools, recallFilamentSpools } from "./printstate.js";
+import { rememberPrintStart, recallPrintStart, forgetPrintStart, rememberSlicedFile, recallSlicedFile, rememberCloudFile, recallCloudFile, rememberSliceInfo, recallSliceInfo, recallSliceSource, rememberPrintSlots, recallPrintSlots, rememberFilamentSpools, recallFilamentSpools } from "./printstate.js";
 import { uniqueSpoolForSlot } from "../public/match.js";
 import { humanLayers } from "../public/shared.js";
 import { describePrintError, describePrintErrorInAll } from "./printerrors.js";
@@ -177,6 +177,9 @@ export function ensureSliceInfo(printer, jobName, gcodeFile = null, fileName = n
                 const path = printer.lastSliceFetch?.path;
                 if (path && path !== CLOUD_FILE_PATH) rememberSlicedFile(printer.id, path);
                 printer.currentSliceSource = sliceSource(printer.lastSliceFetch);
+                // The link expires an hour after the start and the stick has
+                // no copy, so a restart later than that would find nothing
+                if (printer.currentSliceSource === "cloud" && settings.KEEP_CLOUD_SLICE_INFO) rememberSliceInfo(printer.id, sliceInfo);
                 console.log(printer.name, printer.logFilePath, `[Print] Slice info loaded: ${describeSliceInfo(sliceInfo)}`);
             } else {
                 console.log(printer.name, printer.logFilePath, `[Print] ${sliceFetchFailure(printer.lastSliceFetch)}, ${sliceFetchOutlook(printer.lastSliceFetch)}`);
@@ -276,6 +279,46 @@ export function sliceSource(record) {
 }
 
 /**
+ * Which kind of problem kept the sliced file of a print from being read, for
+ * the print card and the summary, which name it and open the help for it.
+ *
+ * - `connection`: the printer's FTPS login failed and no cloud link helped
+ * - `cloudExpired`: the job's cloud link had expired, a restart of the service
+ *   later than an hour into a cloud print whose slice info was never read
+ * - `joined`: the print was already running when the connection was made, so
+ *   the echo with its cloud link was missed and the stick did not have it
+ * - `missing`: every other way of not finding it
+ *
+ * @param {object|null} record - `printer.lastSliceFetch`
+ * @param {boolean} [joinedRunning] - `printer.joinedRunning`
+ * @returns {"connection"|"cloudExpired"|"joined"|"missing"}
+ */
+export function sliceFetchKind(record, joinedRunning = false) {
+    if (record?.cloudExpired) return "cloudExpired";
+    if (record?.error && !record.path) return "connection";
+    // A file was found but unreadable, or a cloud link was there and failed:
+    // the missed start is not why
+    if (joinedRunning && !record?.path && !record?.cloudError) return "joined";
+    return "missing";
+}
+
+/**
+ * The summary's note for a print that had no slice info, in English like the
+ * rest of what the API hands out. The Web UI translates the kind instead.
+ *
+ * @param {string} kind - see `sliceFetchKind()`
+ * @returns {string} one or two sentences
+ */
+export function unbookedNote(kind) {
+    const notes = {
+        joined: "The print was already running when the service connected to the printer, so the cloud link it came with was missed, and the sliced file was not on the printer. Nothing could be booked.",
+        cloudExpired: "The print's cloud link had expired by the time the sliced file was looked for, and the printer has no copy. Nothing could be booked.",
+        connection: "The printer did not answer the file transfer, so the sliced file could not be read. Nothing could be booked.",
+    };
+    return notes[kind] ?? "The sliced file of this print was not found, so nothing could be booked.";
+}
+
+/**
  * Why the last slice info fetch came back empty, for the log.
  *
  * Two different problems used to share one sentence, "slice_info.config not
@@ -313,7 +356,12 @@ export function sliceFetchFailure(record) {
     const listed = typeof record.listed === "number"
         ? `. Listed ${record.listed} 3MF files on the printer: ${record.settled || "no 3MF was written at the start"}`
         : "";
-    return `No sliced file on the printer under ${tried.join(", ")}${listed}${cloud}`;
+    const older = record.olderSearchOff
+        ? ", and the older files were not searched, \"Search older files on the printer\" is off"
+        : record.olderSearchCut
+            ? `, and the search of the older files stopped after a minute with ${record.olderSearchCut.left} unread`
+            : "";
+    return `No sliced file on the printer under ${tried.join(", ")}${listed}${older}${cloud}`;
 }
 
 /**
@@ -461,7 +509,90 @@ export function notePrintCommand(printer, message) {
     } else {
         debug("print", printer.name, printer.logFilePath, `[Print] ${sender} without a slot mapping`);
     }
+
+    if (!repeated && adoptLateCommand(printer, jobName)) {
+        lookAgainForSlicedFile(printer, jobName);
+    }
     return true;
+}
+
+/**
+ * Takes the `project_file` echo for the print that is already running, when
+ * it arrives after the report that started it (issue #295).
+ *
+ * The echo is meant for the next start and is read there, see
+ * `handlePrintStateChange()`. It normally comes a moment before the state
+ * changes, but nothing promises that order, and an echo that came after the
+ * start used to wait for a start that never came: the running print went on
+ * without the cloud link, the file name, the ids and the slots it carries,
+ * and a cloud print with nothing on the stick booked nothing. Only for the
+ * job of the same name, and only what the print does not have yet: the
+ * printer's own `print.mapping` and a link read before a restart stay.
+ *
+ * @param {object} printer - the printer runtime object
+ * @param {string} jobName - `subtask_name` of the echo
+ * @returns {boolean} whether the print should look for its sliced file again with what it was given
+ */
+export function adoptLateCommand(printer, jobName) {
+    if (!ACTIVE_STATES.has(printer.currentGcodeState) || printer.consumptionBooked) return false;
+    if (!jobName || jobName !== printer.currentJobName) return false;
+
+    const taken = [];
+    const cloud = printer.pendingCloudFile;
+    if (cloud && !printer.currentCloudFile) {
+        printer.currentCloudFile = { url: cloud.url, expiresAt: cloud.expiresAt, md5: cloud.md5 };
+        rememberCloudFile(printer.id, printer.currentCloudFile);
+        taken.push("its cloud link");
+    }
+    const file = printer.pendingFileName;
+    if (file && !printer.currentFileName) {
+        printer.currentFileName = file.fileName;
+        taken.push("its file name");
+    }
+    const identity = printer.pendingIdentity;
+    if (identity && !printer.currentIdentity) {
+        printer.currentIdentity = identity;
+        taken.push("its ids");
+    }
+    const mapping = printer.pendingMapping;
+    if (mapping && !printer.currentMapping && !printer.mappingReported) {
+        printer.currentMapping = mapping.slots;
+        rememberPrintSlots(printer.id, { mapping: printer.currentMapping, refills: printer.refills, slotSpools: printer.printSlotSpools });
+        taken.push(`its slots ${JSON.stringify(mapping.slots)}`);
+    }
+    // Spent on this print, so a reprint of the same name started on the
+    // printer's screen does not take them for its own
+    printer.pendingCloudFile = null;
+    printer.pendingFileName = null;
+    printer.pendingIdentity = null;
+    printer.pendingMapping = null;
+
+    if (!taken.length) return false;
+    console.log(printer.name, printer.logFilePath,
+        `[Print] The command for "${jobName}" came after the print had started, taking ${taken.join(", ")} for it`);
+    return !printer.currentSliceInfo && (taken.includes("its cloud link") || taken.includes("its file name"));
+}
+
+/**
+ * Looks for the running print's sliced file once more, after a late echo gave
+ * it a cloud link or a file name, see `adoptLateCommand()`. A lookup that is
+ * still under way finishes first: it started without them.
+ *
+ * Not awaited by the caller, the MQTT handler, which must not wait on FTPS or
+ * a download, see `printer.blockMqttUpdates`.
+ *
+ * @param {object} printer - the printer runtime object
+ * @param {string} jobName - `subtask_name` of the running job
+ */
+function lookAgainForSlicedFile(printer, jobName) {
+    const again = () => {
+        if (printer.currentSliceInfo || printer.currentJobName !== jobName || printer.consumptionBooked) return;
+        console.log(printer.name, printer.logFilePath, `[Print] Looking for the sliced file of "${jobName}" again with what the command named`);
+        fetchSliceInfoForPrint(printer, jobName);
+    };
+    const inFlight = printer.sliceFetchInFlight?.promise;
+    if (inFlight) inFlight.then(again, again);
+    else again();
 }
 
 /**
@@ -646,6 +777,8 @@ export async function handlePrintStateChange(printer, print) {
     // print already running, whose start was measured by the process before.
     const firstSinceStart = !printer.stateSeenSinceStart;
     printer.stateSeenSinceStart = true;
+    const firstOnConnection = !printer.stateSeenOnConnection;
+    printer.stateSeenOnConnection = true;
 
     // A fresh print starts when we transition from a non-active state into an
     // active one. Reset tracking there (even on a reprint of the same file) so
@@ -806,9 +939,36 @@ export async function handlePrintStateChange(printer, print) {
             restorePrintSlots(printer, jobName);
             // The echo came before the restart, so the link is on disk or nowhere
             printer.currentCloudFile = printer.currentCloudFile ?? recallCloudFile(printer.id, jobName);
+            // The link is signed for an hour, and a cloud print has no copy on
+            // the stick. What the process before read from it is all a restart
+            // later than that has left, see rememberSliceInfo() in printstate.js
+            // Switched off, a copy written before is not used either. A file
+            // uploaded on the dashboard is kept regardless: nothing else leads
+            // back to it, and somebody went to the trouble.
+            const cachedSource = recallSliceSource(printer.id, jobName);
+            const cached = cachedSource === "upload" || settings.KEEP_CLOUD_SLICE_INFO ? recallSliceInfo(printer.id, jobName) : null;
+            if (cached) {
+                printer.currentSliceInfo = cached;
+                printer.currentSliceSource = cachedSource;
+                console.log(printer.name, printer.logFilePath,
+                    `[Print] Slice info read from the ${cachedSource === "upload" ? "file uploaded" : "cloud download"} before the restart: ${describeSliceInfo(cached)}`);
+            }
         } else {
             rememberPrintStart(printer.id, jobName, printer.printStartedAt);
             rememberCloudFile(printer.id, printer.currentCloudFile);
+        }
+
+        // Active on the first report of a connection, and not a print the
+        // process before a restart saw begin: it started while nobody was
+        // listening, and the project_file echo that names its file and its
+        // cloud link went unheard. Issue #295: a container restart during an
+        // X1C cloud print, nothing on the stick, nothing booked, and the card
+        // said only that no file was found.
+        const echoSeen = !!(printer.currentMapping || printer.currentCloudFile || printer.currentIdentity || printer.currentFileName);
+        printer.joinedRunning = firstOnConnection && !recalled && !echoSeen;
+        if (printer.joinedRunning) {
+            console.log(printer.name, printer.logFilePath,
+                `[Print] "${jobName ?? "the job"}" was already running when the connection was made, so its start and the cloud link it may have come with were missed`);
         }
         printer.lastPrintSummary       = null;
         printer.printResultDismissed   = false;
@@ -998,33 +1158,155 @@ export async function handlePrintStateChange(printer, print) {
             printErrorDetails: errorNow ? printErrorDetails(print) : (printer.lastPrintErrorDetails ?? null),
             rows:        [],
             note:        null,
+            reason:      null,
         };
         printer.lastPrintSummary = summary;
         armPrintResultReset(printer);
 
         if (!printer.currentSliceInfo) {
-            summary.note = "No slice info was cached for this print, so nothing could be booked.";
-            console.log(printer.name, printer.logFilePath, `[Print] ${newState}, no slice info cached, skipping consumption tracking`);
+            // Named, because "no slice info" is where every one of these ends
+            // and says nothing about which it was (issue #295)
+            const kind = sliceFetchKind(printer.lastSliceFetch, printer.joinedRunning);
+            summary.reason = kind;
+            summary.olderSearchOff = !!printer.lastSliceFetch?.olderSearchOff;
+            summary.olderSearchLeft = printer.lastSliceFetch?.olderSearchCut?.left ?? 0;
+            summary.note = unbookedNote(kind);
+            console.log(printer.name, printer.logFilePath, `[Print] ${newState}, nothing booked: ${summary.note}`);
             return;
         }
 
-        // Which of the two sums ran, and on what. A partial booking that looks
-        // wrong is nearly always the layer this was handed, and the ordinary log
-        // prints the result without ever naming the input.
-        debug("print", printer.name, printer.logFilePath, newState === "FINISH"
-            ? `[Print] FINISH, taking the full consumption of ${humanLayers(0, printer.currentSliceInfo.totalLayers).total} layers`
-            : `[Print] ${newState}, taking the consumption up to layer ${layerNum} of ${humanLayers(0, printer.currentSliceInfo.totalLayers).total}`);
+        await bookIntoSummary(printer, summary);
+    }
+}
 
-        const consumption = newState === "FINISH"
-            ? calcFullConsumption(printer.currentSliceInfo)
-            : calcPartialConsumption(printer.currentSliceInfo, completedLayerIndex(layerNum));
+/**
+ * Books the consumption of an ended print and writes the outcome into its
+ * summary: the whole plate for a FINISH, the layers up to the one it stopped
+ * at otherwise. Shared by the end of the print and a sliced file uploaded
+ * after it, see `takeUploadedSlicedFile()`.
+ *
+ * @param {object} printer - the printer runtime object, with `currentSliceInfo` set
+ * @param {object} summary - `printer.lastPrintSummary`, with the state and the layer it ended at
+ */
+async function bookIntoSummary(printer, summary) {
+    const { state: endState, layerNum } = summary;
+    // Which of the two sums ran, and on what. A partial booking that looks
+    // wrong is nearly always the layer this was handed, and the ordinary log
+    // prints the result without ever naming the input.
+    debug("print", printer.name, printer.logFilePath, endState === "FINISH"
+        ? `[Print] FINISH, taking the full consumption of ${humanLayers(0, printer.currentSliceInfo.totalLayers).total} layers`
+        : `[Print] ${endState}, taking the consumption up to layer ${layerNum} of ${humanLayers(0, printer.currentSliceInfo.totalLayers).total}`);
 
-        const outcome = await bookConsumption(printer, consumption, newState);
-        summary.rows = outcome.rows;
-        summary.note = outcome.note;
-        summary.ranOut = ranOutSpools(summary.rows);
-        const released = releaseRefilledAssignments(printer);
-        for (const entry of summary.ranOut) entry.assignmentReleased = released.includes(entry.amsId);
+    const consumption = endState === "FINISH"
+        ? calcFullConsumption(printer.currentSliceInfo)
+        : calcPartialConsumption(printer.currentSliceInfo, completedLayerIndex(layerNum));
+
+    const outcome = await bookConsumption(printer, consumption, endState);
+    summary.rows = outcome.rows;
+    summary.note = outcome.note;
+    summary.ranOut = ranOutSpools(summary.rows);
+    const released = releaseRefilledAssignments(printer);
+    for (const entry of summary.ranOut) entry.assignmentReleased = released.includes(entry.amsId);
+}
+
+/**
+ * Whether the dashboard offers to upload the sliced file of a print: while it
+ * runs once the last lookup found nothing, and after it ended without a
+ * booking for want of one, until the next print starts. Never in legacy mode,
+ * which does not book from the sliced file.
+ *
+ * @param {object} printer - the printer runtime object
+ * @param {boolean} lookupFinal - whether the last lookup for the running job came up empty
+ * @returns {boolean}
+ */
+export function slicedFileUploadOpen(printer, lookupFinal) {
+    if (legacyMode() || printer.currentSliceInfo) return false;
+    if (ACTIVE_STATES.has(printer.currentGcodeState)) return !!lookupFinal;
+    return !!(printer.lastPrintSummary?.reason && printer.consumptionBooked);
+}
+
+/**
+ * Takes a sliced file somebody uploaded on the dashboard for a print whose
+ * file was not found (issue #295): a cloud print the service joined late has
+ * no link and no copy on the stick, and Bambu Studio can export the same file.
+ *
+ * While the print runs the file stands in for the one that was not found, and
+ * the print is booked at its end as usual. It is kept in printstate.json, so a
+ * restart during the print keeps it as well. Once the print has ended without
+ * a booking, the file is booked straight away, at the layer the print ended
+ * at, for as long as the summary of that print is there, which is until the
+ * next print starts.
+ *
+ * The file is checked against the print first, see `judgeSlicedFile()`. A
+ * file the check rules out is refused with the reason unless `force` is set:
+ * the person uploading it may know better, and is told what they overrule.
+ *
+ * @param {object} printer - the printer runtime object
+ * @param {Buffer} buf - the uploaded file
+ * @param {{force?: boolean, fileName?: string|null}} [options] - `fileName` is the uploaded file's name, which confirms a file named after the job
+ * @returns {Promise<{ok: true, booked: boolean, verdict: object}|{ok: false, code: string, error: string, reason?: string}>}
+ */
+export async function takeUploadedSlicedFile(printer, buf, { force = false, fileName = null } = {}) {
+    const running = ACTIVE_STATES.has(printer.currentGcodeState);
+    const summary = printer.lastPrintSummary;
+    if (running && printer.currentSliceInfo) {
+        return { ok: false, code: "slicedFileKnown", error: "The sliced file of this print has already been read" };
+    }
+    if (!running && !(summary?.reason && printer.consumptionBooked && !printer.currentSliceInfo)) {
+        return { ok: false, code: "noPrintForSlicedFile", error: "There is no running print without its sliced file, and no ended print that booked nothing for want of one" };
+    }
+    if (printer.slicedFileUploadInFlight) {
+        return { ok: false, code: "slicedFileUploadBusy", error: "Another sliced file is being read for this print" };
+    }
+
+    printer.slicedFileUploadInFlight = true;
+    try {
+        const jobName = running ? printer.currentJobName : (summary.jobName ?? printer.currentJobName);
+        const checked = checkUploadedSlicedFile(buf, jobName, { ...runningPrint(printer), gcodeFile: printer.currentGcodeFile ?? null }, fileName);
+        if (!checked) {
+            return { ok: false, code: "notSlicedFile", error: "The file is not a sliced 3MF: it carries no Metadata/slice_info.config" };
+        }
+        const { verdict } = checked;
+        if (verdict.verdict === "rejected" && !force) {
+            console.log(printer.name, printer.logFilePath,
+                `[Print] The uploaded sliced file does not fit the print: ${verdict.reason}, not taken unless confirmed`);
+            return { ok: false, code: "slicedFileMismatch", error: `The file does not fit the print: ${verdict.reason}`, reason: verdict.reason };
+        }
+        const sliceInfo = await readUploadedSliceInfo(printer, checked.zip, jobName, printer.currentGcodeFile ?? null);
+        if (!sliceInfo) {
+            return { ok: false, code: "notSlicedFile", error: "The file is not a sliced 3MF: it carries no Metadata/slice_info.config" };
+        }
+        // The state may have moved on while the file was read
+        if (ACTIVE_STATES.has(printer.currentGcodeState) !== running || printer.lastPrintSummary !== summary || printer.currentSliceInfo) {
+            return { ok: false, code: "noPrintForSlicedFile", error: "The print changed while the file was read" };
+        }
+
+        for (const preset of learnPresets(sliceInfo, jobName)) {
+            console.log(printer.name, printer.logFilePath,
+                `[Print] Learned the preset ${preset.id}: "${preset.name}"${preset.vendor ? ` by ${preset.vendor}` : ""}`);
+        }
+        printer.currentSliceInfo = sliceInfo;
+        printer.currentSliceSource = "upload";
+        const why = verdict.verdict === "rejected" ? `taken although ${verdict.reason}` : verdict.reason;
+        console.log(printer.name, printer.logFilePath,
+            `[Print] Slice info loaded from an uploaded file (${why}): ${describeSliceInfo(sliceInfo)}`);
+
+        if (running) {
+            rememberSliceInfo(printer.id, sliceInfo, "upload");
+            return { ok: true, booked: false, verdict };
+        }
+
+        summary.reason = null;
+        summary.olderSearchOff = false;
+        summary.olderSearchLeft = 0;
+        summary.sliceSource = "upload";
+        summary.modelTitle = sliceInfo.modelTitle ?? null;
+        summary.totalLayers = sliceInfo.totalLayers ?? null;
+        await bookIntoSummary(printer, summary);
+        console.log(printer.name, printer.logFilePath, `[Print] ${summary.state} booked after the end from the uploaded file: ${summary.note ?? `${summary.rows.length} row(s)`}`);
+        return { ok: true, booked: true, verdict };
+    } finally {
+        printer.slicedFileUploadInFlight = false;
     }
 }
 
@@ -2987,6 +3269,9 @@ export async function setupMqtt(printer) {
         // What the previous connection knew about the external spool holder
         // may be stale by now. See rememberedExternalSpoolUnits().
         printer.lastExternalUnits = null;
+        // A print found active on the first report of this connection began
+        // while nobody was listening, see handlePrintStateChange()
+        printer.stateSeenOnConnection = false;
 
         console.log(printer.name, printer.logFilePath, `MQTT client connected for Printer: ${printer.id}`);
         await client.subscribeAsync(`device/${printer.id}/report`);

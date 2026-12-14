@@ -179,14 +179,31 @@ export function recallCloudFile(printerId, jobName) {
  * Only for a job whose start is recorded, for the reason `rememberSlicedFile()`
  * gives.
  *
+ * A file somebody uploaded on the dashboard is kept the same way, under its
+ * own source: nothing on the printer or behind a link leads back to it.
+ *
  * @param {string} printerId - the printer's serial
  * @param {object} sliceInfo - what `fetchSliceInfo()` returned
+ * @param {"cloud"|"upload"} [source] - where it was read from
  */
-export function rememberSliceInfo(printerId, sliceInfo) {
+export function rememberSliceInfo(printerId, sliceInfo, source = "cloud") {
     const entry = load()[printerId];
     if (!entry || typeof entry.startedAt !== "number" || !sliceInfo) return;
     entry.sliceInfo = sliceInfo;
+    entry.sliceSource = source;
     persist();
+}
+
+/**
+ * Where the slice info `recallSliceInfo()` returns was read from. An entry
+ * written before the upload existed came from the cloud link.
+ *
+ * @param {string} printerId - the printer's serial
+ * @param {string|null} jobName - `subtask_name` the printer reports now
+ * @returns {"cloud"|"upload"}
+ */
+export function recallSliceSource(printerId, jobName) {
+    return currentEntry(printerId, jobName)?.sliceSource === "upload" ? "upload" : "cloud";
 }
 
 /**

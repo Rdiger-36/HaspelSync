@@ -200,6 +200,9 @@ function createRuntimePrinter(entry) {
         // A slice info download still running for the current job, shared
         // between the print handler and /api/print. See ensureSliceInfo().
         sliceFetchInFlight: null,
+        // Whether a sliced file uploaded on the dashboard is being read, so a
+        // second upload for the same print cannot book it twice
+        slicedFileUploadInFlight: false,
         // Where the sliced file of the running job was read from before a
         // restart of the service, from printstate.json. Tried first by the
         // next fetch, because nothing else may lead to it, see printstate.js.

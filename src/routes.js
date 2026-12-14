@@ -1,4 +1,5 @@
 import AdmZip from "adm-zip";
+import express from "express";
 import { promises as fsp } from "fs";
 import mime from "mime-types";
 import path from "path";
@@ -43,7 +44,7 @@ import {
 } from "./spoolman.js";
 import { calcFullConsumption, calcPartialConsumption, completedLayerIndex, testFtpsConnection, resolveSliceSlots, orderedAmsSlots, printStageName, isPreparingStage, splitAtRefills, SLICE_FETCH_ATTEMPTS } from "./gcode.js";
 import { consumptionCandidate, matchConsumption } from "./ams.js";
-import { setupMqtt, closeMqtt, broadcastSlotUpdate, broadcastSSE, testMqttConnection, resetOfflineBackoff, ACTIVE_STATES, printResultCleared, loadSliceInfo, ensureSliceInfo, sliceFetchFailure, sliceFetchKind, runningPrint, rememberedSlotCandidates, emptiedPrintSlots, markHolderSwaps, holderFilamentView, chooseFilamentSpool, clearFilamentSpool, bookFilamentLater } from "./mqtt.js";
+import { setupMqtt, closeMqtt, broadcastSlotUpdate, broadcastSSE, testMqttConnection, resetOfflineBackoff, ACTIVE_STATES, printResultCleared, loadSliceInfo, ensureSliceInfo, sliceFetchFailure, sliceFetchKind, runningPrint, rememberedSlotCandidates, emptiedPrintSlots, markHolderSwaps, holderFilamentView, chooseFilamentSpool, clearFilamentSpool, bookFilamentLater, slicedFileUploadOpen, takeUploadedSlicedFile } from "./mqtt.js";
 import { getMappings, setMapping, clearMapping, clearPrinterMappings } from "./mappings.js";
 import {
     claimSlotLocation,
@@ -805,6 +806,10 @@ export function registerRoutes(app, printers) {
                 filaments: sliceInfo.filaments,
             } : null,
             sliceFetch,
+            // Whether the card offers to upload the sliced file, see
+            // slicedFileUploadOpen(). Decided here so the dashboard does not
+            // work it out a second time
+            slicedFileUpload: !cleared && slicedFileUploadOpen(printer, !!sliceFetch?.final),
             // Whether the printer's USB stick or SD card is in, which is the
             // storage the sliced file is read from. Null until a report said.
             // Not tied to the job: the card says it while idle as well, so the
@@ -863,6 +868,40 @@ export function registerRoutes(app, printers) {
         // of waiting out its update interval.
         broadcastSSE({ type: "print_result_cleared", printer: printer.id });
         res.json({ ok: true });
+    });
+
+    // The sliced file of a print whose file was not found, uploaded by hand:
+    // the 3MF itself as the body. While the print runs it is booked at the end
+    // as usual, after the end it is booked at once. A file the check against
+    // the print rules out is refused with the reason, and taken with
+    // ?force=true, and ?name= carries the file's name. See
+    // takeUploadedSlicedFile() in mqtt.js.
+    //
+    // Its own parser, for this route only: a 3MF is tens of megabytes, which
+    // the JSON parser in front of every route must never accept. Encoded
+    // bodies are refused rather than inflated, for the reason backend.js gives.
+    const slicedFileBody = express.raw({ type: "application/octet-stream", limit: "256mb", inflate: false });
+    app.post("/api/print/:printerId/slicedfile", slicedFileBody, async (req, res) => {
+        if (rejectInLegacyMode(res)) return;
+        const printer = resolvePrinter(req.params.printerId, printers, res);
+        if (!printer) return;
+
+        if (!Buffer.isBuffer(req.body) || !req.body.length) {
+            return res.status(400).json({ ok: false, error: "Send the 3MF as the body, with Content-Type application/octet-stream", code: "slicedFileMissing" });
+        }
+
+        const force = req.query.force === "true" || req.query.force === "1";
+        // The file's name confirms a file named after the job, see
+        // judgeUploadedSlicedFile(). A query rather than a header, so the API
+        // page can send it as well
+        const fileName = typeof req.query.name === "string" ? req.query.name : null;
+        const result = await takeUploadedSlicedFile(printer, req.body, { force, fileName });
+        if (!result.ok) {
+            const status = result.code === "notSlicedFile" ? 400 : 409;
+            return res.status(status).json({ ok: false, error: result.error, code: result.code, params: result.reason ? { reason: result.reason } : {} });
+        }
+        broadcastSSE({ type: "print_sliced_file", printer: printer.id });
+        res.json({ ok: true, booked: result.booked, verdict: result.verdict.verdict, reason: result.verdict.reason, summary: result.booked ? printer.lastPrintSummary : null });
     });
 
     // Names the spool one filament comes from, for a print that swaps spools
@@ -1694,7 +1733,9 @@ export function handleRequestError(err, req, res, next) {
         debug("service", "Server", serverLogFilePath, `[HTTP] ${req.method} ${req.path} rejected with ${status}: ${err.message}`);
         const body = err.type === "entity.parse.failed"
             ? { ok: false, error: "The request body is not valid JSON", code: "invalidJson" }
-            : { ok: false, error: err.expose ? err.message : "The request was rejected", code: "requestRejected" };
+            : err.type === "entity.too.large"
+                ? { ok: false, error: `The request body is larger than the ${Math.round(err.limit / 1048576)} MB this route takes`, code: "requestTooLarge", params: { limit: Math.round(err.limit / 1048576) } }
+                : { ok: false, error: err.expose ? err.message : "The request was rejected", code: "requestRejected" };
         return res.status(status).json(body);
     }
 

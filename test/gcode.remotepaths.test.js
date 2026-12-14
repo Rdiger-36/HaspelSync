@@ -161,6 +161,13 @@ test("a fetch that found nothing is tried again, a few times, after a wait", () 
     const notFound = { jobName: "A1mini", attempt: 1, tried: ["/cache/A1mini.gcode.3mf"], path: null, at };
     assert.equal(sliceFetchRetryDue(notFound, at + SLICE_FETCH_RETRY_MS + 1), true);
 
+    // The wait counts from the end of the attempt, which is what the log line
+    // promises: a login that timed out after 20 seconds was tried again 10
+    // seconds later on a P2S on 2026-12-14
+    const slow = { ...timedOut, endedAt: at + 20_000 };
+    assert.equal(sliceFetchRetryDue(slow, at + SLICE_FETCH_RETRY_MS), false);
+    assert.equal(sliceFetchRetryDue(slow, at + 20_000 + SLICE_FETCH_RETRY_MS), true);
+
     // The last attempt is the last one
     assert.equal(sliceFetchRetryDue({ ...notFound, attempt: SLICE_FETCH_ATTEMPTS }, at + 10 * SLICE_FETCH_RETRY_MS), false);
     assert.equal(sliceFetchRetryDue({ ...notFound, attempt: SLICE_FETCH_ATTEMPTS - 1 }, at + SLICE_FETCH_RETRY_MS), true);
@@ -240,6 +247,13 @@ test("a guess between two files books nothing", () => {
     assert.match(settleSlicedFile([possible, other]).reason, /2 files/);
     assert.equal(settleSlicedFile([rejected]).file, null);
     assert.equal(settleSlicedFile([]).file, null);
+
+    // A search cut short by its budget: the only possible file among those
+    // read is not the only one there is, a confirmed one still is the answer.
+    // P2S, 2026-12-14: six files unread and one possible taken
+    assert.equal(settleSlicedFile([rejected, possible], "on the printer", 6).file, null);
+    assert.match(settleSlicedFile([rejected, possible], "on the printer", 6).reason, /6 files on the printer were left unread/);
+    assert.equal(settleSlicedFile([possible, confirmed], "on the printer", 6).file, confirmed);
 });
 
 test("an entry at the end of a zip is read from its tail alone", () => {

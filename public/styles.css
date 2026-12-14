@@ -297,7 +297,9 @@ h1 {
   justify-content: center;
   width: 18px;
   height: 18px;
-  margin-left: 8px;
+  /* All four sides: "dialog button" gives every button in a dialog a top
+     margin, which pushed the i in the print report below its line */
+  margin: 0 0 0 8px;
   padding: 0;
   border: 1px solid currentColor;
   border-radius: 50%;

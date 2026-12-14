@@ -8,20 +8,13 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="icon" type="image/x-icon" href="favicon.ico">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <script>
-    // Applies the stored theme before the first paint so page changes do not flash.
-    try {
-      if (localStorage.getItem("dark-mode") === "true") {
-        document.documentElement.classList.add("dark-mode");
-      }
-    } catch (error) { /* Storage blocked: stay in light mode. */ }
-  </script>
+  <script src="theme.js"></script>
     <script src="i18n.js"></script>
     <script src="i18n/all.js"></script>
 </head>
 <body class="show-footer">
   <div id="menubar">
-    <!-- The whole bar, including the dark mode button, is filled by menu.js -->
+    <!-- The whole bar, including the theme switch, is filled by menu.js -->
     <div id="menu-root"></div>
   </div>
 
@@ -128,6 +121,21 @@
     <div id="lookup-help-content"></div>
     <div class="button-container">
       <button class="btn" id="lookup-help-close" data-i18n="dashboard.dialog.close">Close</button>
+    </div>
+  </dialog>
+
+  <!-- The sliced file of a print whose file was not found, uploaded by hand.
+       Opened from the print card while the print runs and from the summary
+       after it ended. Says what file to export, reads it, and asks before it
+       takes a file the check against the print rules out. -->
+  <dialog id="sliced-upload-dialog">
+    <h3 id="sliced-upload-title" data-i18n="dashboard.upload.title">Upload the sliced file</h3>
+    <div id="sliced-upload-content"></div>
+    <input type="file" id="sliced-upload-input" accept=".3mf" hidden>
+    <div class="button-container">
+      <button class="btn" id="sliced-upload-close" data-i18n="dashboard.dialog.close">Close</button>
+      <button class="btn btn-primary" id="sliced-upload-choose" data-i18n="dashboard.upload.choose">Choose file</button>
+      <button class="btn btn-danger" id="sliced-upload-force" data-i18n="dashboard.upload.force" hidden>Use it anyway</button>
     </div>
   </dialog>
 

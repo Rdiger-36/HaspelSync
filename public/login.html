@@ -8,14 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/x-icon" href="favicon.ico">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
-    <script>
-      // Applies the stored theme before the first paint so page changes do not flash.
-      try {
-        if (localStorage.getItem("dark-mode") === "true") {
-          document.documentElement.classList.add("dark-mode");
-        }
-      } catch (error) { /* Storage blocked: stay in light mode. */ }
-    </script>
+    <script src="theme.js"></script>
     <script src="i18n.js"></script>
     <script src="i18n/all.js"></script>
 </head>
@@ -43,7 +36,7 @@
                 <span class="menu-wordmark">Haspel<b>Sync</b></span>
             </span>
             <div class="menu-end">
-                <button id="dark-mode-toggle" type="button" title="Light and dark mode" data-i18n-title="menu.theme" aria-label="Toggle dark mode" data-i18n-aria-label="menu.themeToggle">
+                <button id="dark-mode-toggle" type="button">
                     <span id="dark-mode-icon"></span>
                 </button>
                 <div class="menu-host">

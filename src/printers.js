@@ -200,6 +200,9 @@ function createRuntimePrinter(entry) {
         // A slice info download still running for the current job, shared
         // between the print handler and /api/print. See ensureSliceInfo().
         sliceFetchInFlight: null,
+        // Whether a sliced file uploaded on the dashboard is being read, so a
+        // second upload for the same print cannot book it twice
+        slicedFileUploadInFlight: false,
         // Where the sliced file of the running job was read from before a
         // restart of the service, from printstate.json. Tried first by the
         // next fetch, because nothing else may lead to it, see printstate.js.
@@ -239,6 +242,13 @@ function createRuntimePrinter(entry) {
         // Whether a report with a state has been read since the process started;
         // the first one may find a print already running. See handlePrintStateChange().
         stateSeenSinceStart: false,
+        // The same since the MQTT connection was made, which is reset on every
+        // connect. A print that is already active on the first report of a
+        // connection began while nobody was listening. See handlePrintStateChange().
+        stateSeenOnConnection: false,
+        // Whether the running print began while the service was not connected,
+        // so its project_file echo was never received. See sliceFetchKind() in mqtt.js.
+        joinedRunning: false,
         // The last error the printer named during this print. Collected across
         // reports rather than read from the one that ends the job: a P2S
         // stopped by hand reports the code one report after the state, and

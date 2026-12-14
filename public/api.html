@@ -8,20 +8,13 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/x-icon" href="favicon.ico">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
-    <script>
-      // Applies the stored theme before the first paint so page changes do not flash.
-      try {
-        if (localStorage.getItem("dark-mode") === "true") {
-          document.documentElement.classList.add("dark-mode");
-        }
-      } catch (error) { /* Storage blocked: stay in light mode. */ }
-    </script>
+    <script src="theme.js"></script>
     <script src="i18n.js"></script>
     <script src="i18n/all.js"></script>
 </head>
 <body class="hide-footer api-page">
     <div id="menubar">
-        <!-- The whole bar, including the dark mode button, is filled by menu.js -->
+        <!-- The whole bar, including the theme switch, is filled by menu.js -->
         <div id="menu-root"></div>
     </div>
 

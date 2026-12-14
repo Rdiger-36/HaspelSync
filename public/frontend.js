@@ -197,6 +197,9 @@ document.addEventListener("DOMContentLoaded", () => {
             // A spool was named for a filament swapped onto the external
             // holder, here or in another tab
             if (!legacyMode) scheduleGcodeRefresh();
+        } else if (data.type === 'print_sliced_file' && data.printer === printerId && !isDialogOpen()) {
+            // A sliced file was uploaded for the print, here or in another tab
+            if (!legacyMode) scheduleGcodeRefresh();
         } else if (data.type === 'print_result_cleared' && data.printer === printerId) {
             // Somebody cleared the finished print, here or in another tab
             if (!legacyMode) scheduleGcodeRefresh();
@@ -2869,12 +2872,20 @@ document.addEventListener("DOMContentLoaded", () => {
         // so quietly, after the last one in red: nothing will be booked, and a
         // job that ran with a bare name used to say that only in its summary.
         // A login the printer did not answer is its own sentence: that is the
-        // printer's file transfer, not a file, and the fix is another one.
+        // printer's file transfer, not a file, and the fix is another one. So
+        // are a print found already running and a cloud link that expired:
+        // "no sliced file" about those sent people looking at their stick
+        // (issue #295).
         if (active && printData.sliceFetch && !noStorage) {
             const lookup = printData.sliceFetch;
-            const kind = lookup.kind === "connection" ? "connection" : "missing";
+            const kind = LOOKUP_LINE[lookup.kind] ? lookup.kind : "missing";
             if (lookup.final) {
-                html += `<p class="gc-card-lookup gc-required" title="${escapeHtml(lookup.reason)}">${escapeHtml(t(kind === "connection" ? "dashboard.print.noFileTransfer" : "dashboard.print.noSlicedFile"))}${helpButton(kind)}</p>`;
+                html += `<p class="gc-card-lookup gc-required" title="${escapeHtml(lookup.reason)}">${escapeHtml(t(LOOKUP_LINE[kind]))}${helpButton(kind)}</p>`;
+                // The way out the line leaves: the same file, exported from
+                // Bambu Studio. The server says whether it is open
+                if (printData.slicedFileUpload) {
+                    html += `<p class="gc-card-lookup"><button type="button" class="btn btn-small" data-upload-sliced>${escapeHtml(t("dashboard.print.uploadSliced"))}</button></p>`;
+                }
             } else {
                 // Attempt 0 is the look before the print ran, which does not count
                 const text = lookup.attempt
@@ -2892,11 +2903,15 @@ document.addEventListener("DOMContentLoaded", () => {
         card.innerHTML = html;
 
         for (const button of card.querySelectorAll("[data-lookup-help]")) {
-            button.onclick = () => showLookupHelpDialog(button.dataset.lookupHelp, printData.sliceFetch?.reason || null);
+            button.onclick = () => showLookupHelpDialog(button.dataset.lookupHelp, printData.sliceFetch?.reason || null, olderSearchOf(printData.sliceFetch));
         }
 
         for (const summaryButton of card.querySelectorAll("[data-print-summary]")) {
-            summaryButton.onclick = () => showPrintSummaryDialog(printData.lastPrintSummary);
+            summaryButton.onclick = () => showPrintSummaryDialog(printData.lastPrintSummary, printData.slicedFileUpload);
+        }
+
+        for (const uploadButton of card.querySelectorAll("[data-upload-sliced]")) {
+            uploadButton.onclick = () => showSlicedUploadDialog(false);
         }
 
         armCardTicker(card, printData.printResetAt);
@@ -3007,8 +3022,12 @@ document.addEventListener("DOMContentLoaded", () => {
             // that never happened.
             const nothingUsed = !!summary?.rows?.length && !rows.length;
             // A summary with a note and no rows at all is a print that had no
-            // sliced file: nothing was booked because nothing could be read
-            const noFile = !!summary?.note && !summary.rows?.length;
+            // sliced file: nothing was booked because nothing could be read.
+            // Not one whose file was read, an upload after the end included,
+            // and that found no slots to book on
+            const noFile = !!summary?.note && !summary.rows?.length && !summary.sliceSource;
+            // Why, in the reader's language, when the server named it
+            const noFileWhy = summary?.reason ? t(`dashboard.result.reason.${summary.reason}`) : summary?.note;
             // Filaments swapped onto the holder by hand that still wait for a
             // spool, which is something the user can do now rather than a
             // result to read
@@ -3017,7 +3036,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const label = pending
                 ? { text: `⚠ ${t("dashboard.result.choosePending", { count: pending })}`, className: "gc-card-partly", title: t("dashboard.result.choosePendingTitle") }
                 : noFile
-                ? { text: `✖ ${t("dashboard.result.noSlicedFile")}`, className: "gc-card-unbooked", title: `${summary.note} ${t("dashboard.result.openReport")}` }
+                ? { text: `✖ ${t("dashboard.result.noSlicedFile")}`, className: "gc-card-unbooked", title: `${noFileWhy} ${t("dashboard.result.openReport")}` }
                 : nothingUsed
                     ? { text: t("dashboard.result.nothingToBook"), className: "gc-card-nothing", title: t("dashboard.result.nothingToBookTitle") }
                     : !rows.length || booked === rows.length
@@ -3139,6 +3158,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const SLICE_SOURCE_ICONS = {
         printer: `<svg class="gc-fact-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2h6v6H9z"/><path d="M7 8h10v12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/></svg>`,
         cloud: `<svg class="gc-fact-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.1 9.5 4.25 4.25 0 0 0 7 18z"/></svg>`,
+        upload: `<svg class="gc-fact-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>`,
     };
 
     /**
@@ -3152,7 +3172,7 @@ document.addEventListener("DOMContentLoaded", () => {
      */
     function sliceSourceFact(source, missing = false) {
         const term = t("dashboard.print.slicedFile");
-        if (source === "printer" || source === "cloud") {
+        if (source === "printer" || source === "cloud" || source === "upload") {
             return [term, t(`dashboard.print.slicedFrom.${source}`), `class="gc-fact-source"`, SLICE_SOURCE_ICONS[source]];
         }
         return missing ? [term, t("dashboard.print.slicedNotFound"), `class="gc-required"`] : null;
@@ -3214,7 +3234,25 @@ document.addEventListener("DOMContentLoaded", () => {
         connection: { steps: 4, url: "https://github.com/Rdiger-36/HaspelSync/blob/main/docs/troubleshooting.md#the-printer-does-not-answer-the-file-transfer" },
         missing:    { steps: 4, url: "https://github.com/Rdiger-36/HaspelSync/blob/main/docs/troubleshooting.md#no-sliced-file-on-a-p2s-h2-or-x2d" },
         storage:    { steps: 2, url: "https://github.com/Rdiger-36/HaspelSync/blob/main/docs/troubleshooting.md#no-sliced-file-on-a-p2s-h2-or-x2d" },
+        joined:     { steps: 3, url: "https://github.com/Rdiger-36/HaspelSync/blob/main/docs/troubleshooting.md#a-print-that-was-already-running" },
+        cloudExpired: { steps: 2, url: "https://github.com/Rdiger-36/HaspelSync/blob/main/docs/troubleshooting.md#a-cloud-print-sent-from-bambu-studio-292-or-newer" },
     };
+
+    /** The line on the print card per kind of lookup problem, once nothing will be booked. */
+    const LOOKUP_LINE = {
+        connection: "dashboard.print.noFileTransfer",
+        missing: "dashboard.print.noSlicedFile",
+        joined: "dashboard.print.joinedRunning",
+        cloudExpired: "dashboard.print.cloudExpired",
+    };
+
+    /**
+     * What the help says about the older files, out of `sliceFetch` or a
+     * print's summary, which carry it the same way.
+     */
+    function olderSearchOf(source) {
+        return { off: !!source?.olderSearchOff, left: Number(source?.olderSearchLeft) || 0 };
+    }
 
     /**
      * Why the sliced file of the running print is not read, and what to do.
@@ -3225,21 +3263,32 @@ document.addEventListener("DOMContentLoaded", () => {
      * service had hung on 2026-10-02 was rebooted for a file name that was
      * right all along, because the card could not tell the two apart.
      *
-     * @param {string} kind - `connection`, `missing` or `storage`
+     * @param {string} kind - `connection`, `missing`, `storage`, `joined` or `cloudExpired`
      * @param {string|null} reason - what the printer answered, from `/api/print`
+     * @param {{off: boolean, left: number}} [older] - the older files were left out because their search is off, or this many were left unread when it ran out of time
      */
-    function showLookupHelpDialog(kind, reason) {
+    function showLookupHelpDialog(kind, reason, older = { off: false, left: 0 }) {
         const help = LOOKUP_HELP[kind] ? kind : "missing";
         const dialog = document.getElementById("lookup-help-dialog");
         document.getElementById("lookup-help-title").textContent = t(`dashboard.print.help.${help}.title`);
 
         let html = `<p>${escapeHtml(t(`dashboard.print.help.${help}.intro`))}</p>`;
-        if (reason && help !== "storage") html += `<pre class="gc-help-reason">${escapeHtml(reason)}</pre>`;
+        // Only where the intro leads up to the printer's answer. A missed start
+        // and an expired link are not something the printer answered.
+        if (reason && (help === "connection" || help === "missing")) html += `<pre class="gc-help-reason">${escapeHtml(reason)}</pre>`;
         html += "<ol>";
         for (let n = 1; n <= LOOKUP_HELP[help].steps; n++) {
             html += `<li>${escapeHtml(t(`dashboard.print.help.${help}.step${n}`))}</li>`;
         }
-        html += `</ol><p><a href="${LOOKUP_HELP[help].url}" target="_blank" rel="noopener">${escapeHtml(t("dashboard.print.help.more"))}</a></p>`;
+        html += "</ol>";
+        // The search that might have found it is off by default, because a P1
+        // spends minutes on it; the reader is told so instead of guessing
+        if (older.off && (help === "missing" || help === "joined")) {
+            html += `<p>${escapeHtml(t("dashboard.print.help.olderOff"))} <a href="settings.html#tracking">${escapeHtml(t("dashboard.print.help.olderOffLink"))}</a></p>`;
+        } else if (older.left > 0 && (help === "missing" || help === "joined")) {
+            html += `<p>${escapeHtml(t("dashboard.print.help.olderCut", { count: older.left }))} <a href="settings.html#tracking">${escapeHtml(t("dashboard.print.help.olderOffLink"))}</a></p>`;
+        }
+        html += `<p><a href="${LOOKUP_HELP[help].url}" target="_blank" rel="noopener">${escapeHtml(t("dashboard.print.help.more"))}</a></p>`;
         document.getElementById("lookup-help-content").innerHTML = html;
 
         const close = document.getElementById("lookup-help-close");
@@ -3255,7 +3304,7 @@ document.addEventListener("DOMContentLoaded", () => {
      * rather than from the slots as they are now: a spool swapped since then
      * must not change what the dialog says was booked onto it.
      */
-    function showPrintSummaryDialog(summary) {
+    function showPrintSummaryDialog(summary, uploadOpen = false) {
         if (!summary) return;
 
         const dialog = document.getElementById("print-summary-dialog");
@@ -3296,7 +3345,20 @@ document.addEventListener("DOMContentLoaded", () => {
         if (summary.printError) {
             html += `<p class="gc-required">${escapeHtml(printErrorLine(summary))}</p>`;
         }
-        if (summary.note) {
+        // The reason in the reader's language when the server named one. A
+        // missed start and an expired link get the i the card had while the
+        // print ran, which is gone by now; the other two quote the printer's
+        // answer, and that answer is in the log, not in the summary.
+        if (summary.reason) {
+            const help = summary.reason === "joined" || summary.reason === "cloudExpired" || (summary.reason === "missing" && (summary.olderSearchOff || summary.olderSearchLeft > 0))
+                ? ` <button type="button" class="gc-card-help" data-summary-help="${summary.reason}" title="${escapeHtml(t("dashboard.print.helpButton"))}" aria-label="${escapeHtml(t("dashboard.print.helpButton"))}">i</button>`
+                : "";
+            html += `<p class="gc-required">${escapeHtml(t(`dashboard.result.reason.${summary.reason}`))}${help}</p>`;
+            // Booked at once from the file, see takeUploadedSlicedFile() in src/mqtt.js
+            if (uploadOpen) {
+                html += `<p><button type="button" class="btn btn-small" data-summary-upload>${escapeHtml(t("dashboard.result.uploadSliced"))}</button></p>`;
+            }
+        } else if (summary.note) {
             html += `<p class="gc-required">${escapeHtml(summary.note)}</p>`;
         }
 
@@ -3393,9 +3455,90 @@ document.addEventListener("DOMContentLoaded", () => {
                 });
             });
         }
+        for (const button of content.querySelectorAll("[data-summary-help]")) {
+            button.addEventListener("click", () => showLookupHelpDialog(button.dataset.summaryHelp, null, olderSearchOf(summary)));
+        }
+        for (const button of content.querySelectorAll("[data-summary-upload]")) {
+            button.addEventListener("click", () => {
+                dialog.close();
+                showSlicedUploadDialog(true);
+            });
+        }
         document.getElementById("print-summary-close").onclick = () => dialog.close();
         dialog.showModal();
         document.getElementById("print-summary-close").focus();
+    }
+
+    /**
+     * Uploads the sliced file of a print whose file was not found, exported
+     * from Bambu Studio (issue #295).
+     *
+     * Says first which file to export, then reads the one chosen. The server
+     * checks it against the print; a file the check rules out comes back with
+     * the reason, and is sent again with `force` only once the reader has seen
+     * that reason and chosen to overrule it. After the end of the print the
+     * server books it at once, and the dialog hands over to the summary.
+     *
+     * @param {boolean} ended - whether the print has ended, which books at once
+     */
+    function showSlicedUploadDialog(ended) {
+        const dialog = document.getElementById("sliced-upload-dialog");
+        const content = document.getElementById("sliced-upload-content");
+        const input = document.getElementById("sliced-upload-input");
+        const choose = document.getElementById("sliced-upload-choose");
+        const force = document.getElementById("sliced-upload-force");
+        const close = document.getElementById("sliced-upload-close");
+        const printerId = currentPrinterId;
+
+        const say = (html, { chooseShown = true, forceShown = false } = {}) => {
+            content.innerHTML = html;
+            choose.hidden = !chooseShown;
+            force.hidden = !forceShown;
+        };
+        const intro = `<p>${escapeHtml(t(ended ? "dashboard.upload.introEnded" : "dashboard.upload.intro"))}</p>`;
+
+        /** Sends the file and says what came of it. */
+        const send = async (file, overrule) => {
+            say(`<p>${escapeHtml(t("dashboard.upload.reading", { file: file.name }))}</p>`, { chooseShown: false });
+            choose.disabled = force.disabled = true;
+            try {
+                const result = await fetchJson(`./api/print/${encodeURIComponent(printerId)}/slicedfile?name=${encodeURIComponent(file.name)}${overrule ? "&force=true" : ""}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/octet-stream" },
+                    body: file,
+                });
+                if (result.booked) {
+                    dialog.close();
+                    scheduleGcodeRefresh();
+                    showPrintSummaryDialog(result.summary);
+                    return;
+                }
+                say(`<p>${escapeHtml(t("dashboard.upload.taken"))}</p>`, { chooseShown: false });
+                scheduleGcodeRefresh();
+            } catch (err) {
+                if (err.code === "slicedFileMismatch") {
+                    // The server's reason is English, like every answer of the
+                    // printer the help dialog quotes, so it is quoted the same way
+                    say(`<p>${escapeHtml(t("dashboard.upload.mismatch"))}</p><pre class="gc-help-reason">${escapeHtml(err.params?.reason || "")}</pre>`, { forceShown: true });
+                    force.onclick = () => send(file, true);
+                } else {
+                    say(`${intro}<p class="gc-required">${escapeHtml(err.message)}</p>`);
+                }
+            } finally {
+                choose.disabled = force.disabled = false;
+            }
+        };
+
+        say(intro);
+        input.value = "";
+        input.onchange = () => {
+            const file = input.files?.[0];
+            if (file) send(file, false);
+        };
+        choose.onclick = () => input.click();
+        close.onclick = () => dialog.close();
+        dialog.showModal();
+        choose.focus();
     }
 
     // Build one table per AMS unit, like the classic view: normal AMS up to 4

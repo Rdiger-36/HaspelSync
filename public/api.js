@@ -214,7 +214,12 @@ function renderForm(form, { method, path, op }) {
     if (pathParams.length) parts.push(`<h4 class="api-h4">Path</h4><div class="api-fields">${pathParams.map(renderParam).join("")}</div>`);
     if (queryParams.length) parts.push(`<h4 class="api-h4">Query</h4><div class="api-fields">${queryParams.map(renderParam).join("")}</div>`);
 
-    if (op.requestBody) {
+    // A file as the whole body, the 3MF of an upload for example
+    if (op.requestBody?.content?.["application/octet-stream"]) {
+        parts.push(`
+            <h4 class="api-h4">Body <span class="api-muted">file</span></h4>
+            <input class="api-body" type="file" name="file">`);
+    } else if (op.requestBody) {
         const media = op.requestBody.content?.["application/json"];
         const example = media?.example ?? exampleFor(media?.schema);
         const optional = op.requestBody.required === false;
@@ -299,7 +304,12 @@ function buildRequest(details, { method, path, op }) {
     if (suffix) url += `?${suffix}`;
 
     const options = { method, headers: {} };
-    if (op.requestBody) {
+    if (op.requestBody?.content?.["application/octet-stream"]) {
+        const file = data.get("file");
+        if (!(file instanceof File) || !file.size) return { error: "This request needs a file" };
+        options.body = file;
+        options.headers["Content-Type"] = "application/octet-stream";
+    } else if (op.requestBody) {
         const raw = String(data.get("body") ?? "").trim();
         if (raw) {
             try {

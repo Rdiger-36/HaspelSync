@@ -364,10 +364,13 @@ const schemas = {
             attempt: t.integer("Which fetch of the sliced file this was, counted from 1. 0 for the look before the print runs, which does not count."),
             attempts: t.integer("How many fetches a print gets in all."),
             final: t.boolean("Whether this was the last attempt, so nothing will be booked for this print."),
-            kind: t.string("`connection` when the FTPS login itself failed, so no path was tried; `missing` when every path was tried and none held the file."),
+            kind: t.string("`connection` when the FTPS login itself failed, so no path was tried; `cloudExpired` when the job's cloud link had expired and the printer has no copy; `joined` when the print was already running when the service connected, so its cloud link was missed and the printer has no copy; `missing` when every path was tried and none held the file."),
+            olderSearchOff: t.boolean("True when the older 3MF files on the printer were left out because **Search older files on the printer** is off."),
+            olderSearchLeft: t.integer("How many older 3MF files were left unread because the search stopped after a minute with **Search older files on the printer** on `auto`; 0 when it was not cut short. The next print's search goes on where this one stopped."),
             reason: t.string("What the printer answered, as the log says it."),
         }, { description: "Set while the running job has no slice info and the last fetch of its file did not deliver a path: while that fetch is still under way, after the printer refused the FTPS login, or once every candidate path was tried and none held the file. Null once the file is read, or when nothing was looked for." })),
-        sliceSource: t.nullable(t.string("Where the running job's sliced file was read from: `printer` for the USB stick or SD card over FTPS, `cloud` for the cloud link the printer was given. Null until it is read, and for a `job` look.")),
+        sliceSource: t.nullable(t.string("Where the running job's sliced file was read from: `printer` for the USB stick or SD card over FTPS, `cloud` for the cloud link the printer was given, `upload` for a file uploaded through `POST /api/print/{printerId}/slicedfile`. Null until it is read, and for a `job` look.")),
+        slicedFileUpload: t.boolean("Whether `POST /api/print/{printerId}/slicedfile` takes a file now: while the print runs once the last lookup found nothing, and after it ended without a booking for want of its file, until the next print starts. Never in legacy mode."),
         storagePresent: t.nullable(t.boolean("Whether the printer's USB stick or SD card is in, from `print.sdcard`. It is the storage the sliced file is read from, so `false` means only a cloud print, whose file is downloaded from its cloud link, will be booked. Null until a report carried the field.")),
         loadedSpools: t.array(t.ref("ClientSpool"), "The same list as `GET /api/spools/{printerId}`."),
         fullConsumption: t.nullable(t.object({}, { additional: t.ref("Consumption"), description: "What the whole print needs, per sliced filament." })),
@@ -393,7 +396,7 @@ const schemas = {
             status: t.nullable(t.string("Once the print has ended, what the booking did with it, as in `lastPrintSummary`: `pending` while it waits for a spool. Null while the print runs.")),
         }), "The filaments of a print that take turns on one external holder swapped by hand (Bambu Studio's \"Use Multicolor with External\"). The printer does not say which spool was loaded for which, so each is booked on the spool named for it with `PUT /api/print/{printerId}/filament/{index}` and on nothing else. Empty for any other print."),
         consumptionBooked: t.boolean("Whether the consumption of the last print has been written to Spoolman."),
-        lastPrintSummary: t.nullable(t.object({}, { additional: true, description: "The closing report of the last print: what was booked where, and what could not be. `printError` is the English line of the log, `printErrorDetails` the same as parts, `{ kind, code, texts }` with the catalogue's sentence per language, for a client that words it in its own. `sliceSource` is where its sliced file was read from, as in `sliceSource` above. `ranOut` lists the spools an AMS refill ran empty during the print while Spoolman still lists weight on them, `{ spoolId, amsId, vendor, material, spoolName, color, colors, remainingWeight, archived, assignmentReleased }`, the last saying whether the slot's assignment was released; an entry follows the spool once it is corrected through `PATCH /api/spoolman/spool/{id}`." })),
+        lastPrintSummary: t.nullable(t.object({}, { additional: true, description: "The closing report of the last print: what was booked where, and what could not be. `printError` is the English line of the log, `printErrorDetails` the same as parts, `{ kind, code, texts }` with the catalogue's sentence per language, for a client that words it in its own. `sliceSource` is where its sliced file was read from, as in `sliceSource` above. `reason` says why nothing was booked when no sliced file was read, one of the `kind` values of `sliceFetch`, with `note` as the English sentence `olderSearchOff` true when the older files on the printer were left out because their search is off, and `olderSearchLeft` the files a search cut short left unread; null otherwise. `ranOut` lists the spools an AMS refill ran empty during the print while Spoolman still lists weight on them, `{ spoolId, amsId, vendor, material, spoolName, color, colors, remainingWeight, archived, assignmentReleased }`, the last saying whether the slot's assignment was released; an entry follows the spool once it is corrected through `PATCH /api/spoolman/spool/{id}`." })),
         printResetAt: t.nullable(t.number("When the result card clears itself, epoch milliseconds. Null while no countdown runs.")),
         printResultCleared: t.boolean(),
         startedAt: t.nullable(t.number("When the print was first seen running, epoch milliseconds.")),
@@ -816,6 +819,27 @@ export function buildOpenApiDocument() {
             200: json("Cleared", t.ref("Ok")),
             404: PRINTER_NOT_FOUND,
             409: failure("The printer is still printing"),
+        },
+    });
+
+    op("post", "/api/print/{printerId}/slicedfile", {
+        tags: ["Status"],
+        summary: "Upload the sliced file of a print whose file was not found",
+        description: "The 3MF as Bambu Studio exports it (File, Export, Export plate sliced file), as the whole body. Taken while `slicedFileUpload` in `GET /api/print/{printerId}` is true. It is checked against the print the way a file on the printer is: plate, layer count, md5, MakerWorld ids and title, and its `name`. A file the check rules out is refused with `slicedFileMismatch` and the reason in `params.reason`, and taken with `force=true`. While the print runs the file is used for its booking when it ends, and kept across a restart. After it ended the print is booked at once, up to the layer it ended at, and the new summary is returned. At most 256 MB. Not available in legacy mode.",
+        parameters: [printerId, { name: "force", in: "query", schema: t.boolean(), description: "Take the file although the check against the print rules it out." }, { name: "name", in: "query", schema: t.string(), description: "The file's name. Bambu Studio names the export after the job, so a name that is the job name with `.gcode.3mf` confirms the file when its plate and layer count fit, where its titles and ids, those of the MakerWorld model it was changed from, would rule it out." }],
+        requestBody: { required: true, content: { "application/octet-stream": { schema: t.string(null, { format: "binary" }) } } },
+        responses: {
+            200: json("Taken, and booked when the print has ended", t.object({
+                ok: t.boolean(),
+                booked: t.boolean("True when the print had ended and was booked from the file."),
+                verdict: t.string("What the check against the print found: `confirmed`, `possible` or `rejected`, the last only with `force`."),
+                reason: t.string("Why, in English."),
+                summary: t.nullable(t.object({}, { additional: true, description: "The new `lastPrintSummary` when `booked` is true." })),
+            })),
+            400: failure("No body, or the file is not a sliced 3MF"),
+            404: PRINTER_NOT_FOUND,
+            409: failure("The file does not fit the print, no print waits for its file, the file was already read, another upload is being read, or legacy mode is on"),
+            413: failure("The file is larger than 256 MB"),
         },
     });
 

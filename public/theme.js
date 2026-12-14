@@ -155,11 +155,12 @@
         return () => listeners.delete(listener);
     }
 
-    /** Human readable name of a mode in the active UI language. */
+    /**
+     * Human readable name of a mode in the active UI language. Only called
+     * once a page has wired its button, by which time i18n.js has loaded.
+     */
     function labelFor(value) {
-        const key = LABEL_KEYS[value] || LABEL_KEYS.system;
-        if (typeof global.t === "function") return global.t(key);
-        return value.charAt(0).toUpperCase() + value.slice(1);
+        return global.t(LABEL_KEYS[value] || LABEL_KEYS.system);
     }
 
     /**
@@ -178,14 +179,8 @@
         const render = () => {
             const label = labelFor(current);
             icon.innerHTML = ICONS[current] || ICONS.system;
-            const title = typeof global.t === "function"
-                ? global.t("menu.theme", { mode: label })
-                : `Theme: ${label}`;
-            const ariaLabel = typeof global.t === "function"
-                ? global.t("menu.themeToggle", { mode: label })
-                : `Switch theme, currently ${label}`;
-            button.title = title;
-            button.setAttribute("aria-label", ariaLabel);
+            button.title = global.t("menu.theme", { mode: label });
+            button.setAttribute("aria-label", global.t("menu.themeToggle", { mode: label }));
         };
 
         render();

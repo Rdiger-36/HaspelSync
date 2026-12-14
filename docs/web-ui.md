@@ -59,6 +59,6 @@ Logs are read per printer and for the server, across the rotated history, and ca
 
 ![Logs](images/logs.png)
 
-Every page follows the dark mode switch:
+Every page follows the theme switch. **System** follows the light or dark setting of the device and changes with it:
 
 ![Dashboard in dark mode](images/dashboard-dark.png)

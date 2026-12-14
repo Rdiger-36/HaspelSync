@@ -874,7 +874,8 @@ export function registerRoutes(app, printers) {
     // the 3MF itself as the body. While the print runs it is booked at the end
     // as usual, after the end it is booked at once. A file the check against
     // the print rules out is refused with the reason, and taken with
-    // ?force=true. See takeUploadedSlicedFile() in mqtt.js.
+    // ?force=true, and ?name= carries the file's name. See
+    // takeUploadedSlicedFile() in mqtt.js.
     //
     // Its own parser, for this route only: a 3MF is tens of megabytes, which
     // the JSON parser in front of every route must never accept. Encoded
@@ -890,7 +891,11 @@ export function registerRoutes(app, printers) {
         }
 
         const force = req.query.force === "true" || req.query.force === "1";
-        const result = await takeUploadedSlicedFile(printer, req.body, { force });
+        // The file's name confirms a file named after the job, see
+        // judgeUploadedSlicedFile(). A query rather than a header, so the API
+        // page can send it as well
+        const fileName = typeof req.query.name === "string" ? req.query.name : null;
+        const result = await takeUploadedSlicedFile(printer, req.body, { force, fileName });
         if (!result.ok) {
             const status = result.code === "notSlicedFile" ? 400 : 409;
             return res.status(status).json({ ok: false, error: result.error, code: result.code, params: result.reason ? { reason: result.reason } : {} });

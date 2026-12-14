@@ -1310,31 +1310,86 @@ export function expectedSlicedFile(jobName, running) {
 }
 
 /**
- * Reads a sliced file somebody uploaded on the dashboard for a print whose
- * file was not found, and checks it against the print the same way a file on
- * the printer is checked, see `judgeSlicedFile()`. The verdict is returned
- * rather than acted on: a file the check rules out is still taken when the
- * person insists, since they may know better than a layer count does.
+ * The name of a job as a sliced file exported from Bambu Studio carries it:
+ * the file name without `.gcode.3mf` or `.3mf`.
  *
- * @param {object} printer - the printer, for the log
+ * @param {string|null} fileName - the file name as the browser sent it
+ * @returns {string|null}
+ */
+export function jobNameOfFileName(fileName) {
+    const base = String(fileName ?? "").split(/[\\/]/).pop().trim();
+    const name = base.replace(/(\.gcode)?\.3mf$/i, "").trim();
+    return name && name !== base ? name : null;
+}
+
+/**
+ * Whether an uploaded sliced file belongs to the print, see `judgeSlicedFile()`.
+ *
+ * One more piece of evidence than a file on the printer has: its name. Bambu
+ * Studio names the exported file after the project and plate, which is what
+ * the printer reports as the job name. That beats the titles and the ids,
+ * which do not decide for a MakerWorld model changed in Bambu Studio: on the
+ * P2S on 2026-12-14 the right file of "Pallina_80_Elversberg_..." carried the
+ * titles "Elversberg" and the model's, and ids of the user's own cloud copy,
+ * and was refused for them. The md5 does not decide either, an export is not
+ * the bytes Bambu Studio sent. Plate and layer count still rule a file out:
+ * a name is easily the same for two plates of one project.
+ *
+ * @param {object} facts - see `readSlicedFileFacts()`, with `fileMd5`
+ * @param {object} expected - see `expectedSlicedFile()`
+ * @param {string|null} fileName - the uploaded file's name
+ * @returns {{verdict: "confirmed"|"rejected"|"possible", reason: string}}
+ */
+export function judgeUploadedSlicedFile(facts, expected, fileName) {
+    const verdict = judgeSlicedFile(facts, expected);
+    if (verdict.verdict === "confirmed") return verdict;
+    const named = jobNameOfFileName(fileName);
+    if (!named || !expected.jobName || named !== expected.jobName.trim()) return verdict;
+    const excluded = judgeSlicedFile(facts, { plate: expected.plate, layers: expected.layers, jobName: null });
+    if (excluded.verdict === "rejected") return excluded;
+    return { verdict: "confirmed", reason: "its file name is the job name" };
+}
+
+/**
+ * Opens a sliced file somebody uploaded on the dashboard for a print whose
+ * file was not found, and checks it against the print the way a file on the
+ * printer is checked, see `judgeUploadedSlicedFile()`. Only checked: reading
+ * the slice info takes the whole G-code, which a file that is refused does not
+ * need, see `readUploadedSliceInfo()`. The verdict is returned rather than
+ * acted on: a file the check rules out is still taken when the person
+ * insists, since they may know better than a layer count does.
+ *
  * @param {Buffer} buf - the uploaded file
  * @param {string|null} jobName - `subtask_name` of the job
  * @param {object} running - see `expectedSlicedFile()`
- * @returns {Promise<{sliceInfo: object, verdict: {verdict: string, reason: string}}|null>} null when the file is not a sliced 3MF
+ * @param {string|null} [fileName] - the uploaded file's name
+ * @returns {{zip: AdmZip, verdict: {verdict: string, reason: string}}|null} null when the file is not a sliced 3MF
  */
-export async function readUploadedSlicedFile(printer, buf, jobName, running) {
+export function checkUploadedSlicedFile(buf, jobName, running, fileName = null) {
     let zip;
     try {
         zip = new AdmZip(buf);
-        zip.getEntries();
+        if (!zip.getEntry("Metadata/slice_info.config")) return null;
     } catch {
         return null;
     }
     const facts = { ...readSlicedFileFacts(zip), fileMd5: createHash("md5").update(buf).digest("hex") };
-    const verdict = judgeSlicedFile(facts, expectedSlicedFile(jobName, running));
-    const read = await parseSlicedArchive(printer, zip, jobName, running?.gcodeFile ?? null);
-    if (!read) return null;
-    return { sliceInfo: read.parsed, verdict };
+    return { zip, verdict: judgeUploadedSlicedFile(facts, expectedSlicedFile(jobName, running), fileName) };
+}
+
+/**
+ * Reads the slice info out of an uploaded file `checkUploadedSlicedFile()`
+ * opened, the same way a file from the printer is read.
+ *
+ * @param {object} printer - the printer, for the log
+ * @param {AdmZip} zip - the opened file
+ * @param {string|null} jobName - `subtask_name` of the job
+ * @param {string|null} gcodeFile - `gcode_file` of the job
+ * @returns {Promise<object|null>}
+ */
+export async function readUploadedSliceInfo(printer, zip, jobName, gcodeFile) {
+    const read = await parseSlicedArchive(printer, zip, jobName, gcodeFile);
+    return read?.parsed ?? null;
 }
 
 /**

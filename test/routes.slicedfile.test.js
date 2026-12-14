@@ -129,6 +129,36 @@ test("after a print that booked nothing, the file books it at once until the nex
     assert.equal(twice.body.code, "noPrintForSlicedFile");
 });
 
+test("a file named after the job is the print's, where only its titles or ids say otherwise", async () => {
+    // P2S, 2026-12-14: the export of a MakerWorld model changed in Bambu
+    // Studio was refused for the model's titles and the ids of the cloud copy
+    const { judgeUploadedSlicedFile, jobNameOfFileName } = await import("../src/gcode.js");
+    const job = "Pallina_80_Elversberg_bordo_oro_2piatti_Pallina assemblata";
+    const facts = { titles: ["Elversberg"], plates: [1], layers: 395, modelId: "USc52", profileId: "1170314838", fileMd5: "aa" };
+    const expected = { jobName: job, plate: 1, layers: 395, md5: "bb", modelId: "USe64", profileId: "1242964333" };
+
+    assert.equal(judgeUploadedSlicedFile(facts, expected, null).verdict, "rejected");
+    assert.equal(judgeUploadedSlicedFile(facts, expected, "other.gcode.3mf").verdict, "rejected");
+    const named = judgeUploadedSlicedFile(facts, expected, `${job}.gcode.3mf`);
+    assert.equal(named.verdict, "confirmed");
+    assert.match(named.reason, /file name is the job name/);
+    // A name is easily the same for two plates of one project
+    assert.equal(judgeUploadedSlicedFile({ ...facts, layers: 12 }, expected, `${job}.gcode.3mf`).verdict, "rejected");
+    assert.equal(judgeUploadedSlicedFile({ ...facts, plates: [2] }, expected, `${job}.gcode.3mf`).verdict, "rejected");
+
+    assert.equal(jobNameOfFileName("C:\\Users\\me\\cube.3mf"), "cube");
+    assert.equal(jobNameOfFileName("cube.gcode.3mf"), "cube");
+    assert.equal(jobNameOfFileName("cube.stl"), null);
+    assert.equal(jobNameOfFileName(null), null);
+});
+
+test("the name travels with the upload", async () => {
+    runningWithoutFile(11);
+    const taken = await upload(CUBE, "?name=cube.gcode.3mf");
+    assert.equal(taken.status, 200);
+    assert.equal(taken.body.verdict, "confirmed");
+});
+
 test("an empty body is refused", async () => {
     runningWithoutFile(11);
     const result = await upload(Buffer.alloc(0));

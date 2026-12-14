@@ -3502,7 +3502,7 @@ document.addEventListener("DOMContentLoaded", () => {
             say(`<p>${escapeHtml(t("dashboard.upload.reading", { file: file.name }))}</p>`, { chooseShown: false });
             choose.disabled = force.disabled = true;
             try {
-                const result = await fetchJson(`./api/print/${encodeURIComponent(printerId)}/slicedfile${overrule ? "?force=true" : ""}`, {
+                const result = await fetchJson(`./api/print/${encodeURIComponent(printerId)}/slicedfile?name=${encodeURIComponent(file.name)}${overrule ? "&force=true" : ""}`, {
                     method: "POST",
                     headers: { "Content-Type": "application/octet-stream" },
                     body: file,

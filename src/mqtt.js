@@ -20,7 +20,7 @@ import {
     setSpoolArchived,
     logSpoolmanFailure,
 } from "./spoolman.js";
-import { fetchSliceInfo, readUploadedSlicedFile, calcFullConsumption, calcPartialConsumption, completedLayerIndex, resolveSliceSlots, orderedAmsSlots, decodeStudioMapping, sliceFetchRetryDue, refillsBetween, refillsFromActiveSlot, splitAtRefills, cloudFileLink, CLOUD_FILE_PATH, SLICE_FETCH_RETRY_MS, SLICE_FETCH_ATTEMPTS } from "./gcode.js";
+import { fetchSliceInfo, checkUploadedSlicedFile, readUploadedSliceInfo, calcFullConsumption, calcPartialConsumption, completedLayerIndex, resolveSliceSlots, orderedAmsSlots, decodeStudioMapping, sliceFetchRetryDue, refillsBetween, refillsFromActiveSlot, splitAtRefills, cloudFileLink, CLOUD_FILE_PATH, SLICE_FETCH_RETRY_MS, SLICE_FETCH_ATTEMPTS } from "./gcode.js";
 import { getMapping, getMappings, clearMapping, setMapping, spoolIdsAssignedElsewhere } from "./mappings.js";
 import { learnPresets } from "./presets.js";
 import { rememberPrintStart, recallPrintStart, forgetPrintStart, rememberSlicedFile, recallSlicedFile, rememberCloudFile, recallCloudFile, rememberSliceInfo, recallSliceInfo, recallSliceSource, rememberPrintSlots, recallPrintSlots, rememberFilamentSpools, recallFilamentSpools } from "./printstate.js";
@@ -1160,10 +1160,10 @@ export function slicedFileUploadOpen(printer, lookupFinal) {
  *
  * @param {object} printer - the printer runtime object
  * @param {Buffer} buf - the uploaded file
- * @param {{force?: boolean}} [options]
+ * @param {{force?: boolean, fileName?: string|null}} [options] - `fileName` is the uploaded file's name, which confirms a file named after the job
  * @returns {Promise<{ok: true, booked: boolean, verdict: object}|{ok: false, code: string, error: string, reason?: string}>}
  */
-export async function takeUploadedSlicedFile(printer, buf, { force = false } = {}) {
+export async function takeUploadedSlicedFile(printer, buf, { force = false, fileName = null } = {}) {
     const running = ACTIVE_STATES.has(printer.currentGcodeState);
     const summary = printer.lastPrintSummary;
     if (running && printer.currentSliceInfo) {
@@ -1179,15 +1179,19 @@ export async function takeUploadedSlicedFile(printer, buf, { force = false } = {
     printer.slicedFileUploadInFlight = true;
     try {
         const jobName = running ? printer.currentJobName : (summary.jobName ?? printer.currentJobName);
-        const read = await readUploadedSlicedFile(printer, buf, jobName, { ...runningPrint(printer), gcodeFile: printer.currentGcodeFile ?? null });
-        if (!read) {
+        const checked = checkUploadedSlicedFile(buf, jobName, { ...runningPrint(printer), gcodeFile: printer.currentGcodeFile ?? null }, fileName);
+        if (!checked) {
             return { ok: false, code: "notSlicedFile", error: "The file is not a sliced 3MF: it carries no Metadata/slice_info.config" };
         }
-        const { sliceInfo, verdict } = read;
+        const { verdict } = checked;
         if (verdict.verdict === "rejected" && !force) {
             console.log(printer.name, printer.logFilePath,
                 `[Print] The uploaded sliced file does not fit the print: ${verdict.reason}, not taken unless confirmed`);
             return { ok: false, code: "slicedFileMismatch", error: `The file does not fit the print: ${verdict.reason}`, reason: verdict.reason };
+        }
+        const sliceInfo = await readUploadedSliceInfo(printer, checked.zip, jobName, printer.currentGcodeFile ?? null);
+        if (!sliceInfo) {
+            return { ok: false, code: "notSlicedFile", error: "The file is not a sliced 3MF: it carries no Metadata/slice_info.config" };
         }
         // The state may have moved on while the file was read
         if (ACTIVE_STATES.has(printer.currentGcodeState) !== running || printer.lastPrintSummary !== summary || printer.currentSliceInfo) {
@@ -1200,9 +1204,9 @@ export async function takeUploadedSlicedFile(printer, buf, { force = false } = {
         }
         printer.currentSliceInfo = sliceInfo;
         printer.currentSliceSource = "upload";
-        const checked = verdict.verdict === "rejected" ? `taken although ${verdict.reason}` : verdict.reason;
+        const why = verdict.verdict === "rejected" ? `taken although ${verdict.reason}` : verdict.reason;
         console.log(printer.name, printer.logFilePath,
-            `[Print] Slice info loaded from an uploaded file (${checked}): ${describeSliceInfo(sliceInfo)}`);
+            `[Print] Slice info loaded from an uploaded file (${why}): ${describeSliceInfo(sliceInfo)}`);
 
         if (running) {
             rememberSliceInfo(printer.id, sliceInfo, "upload");

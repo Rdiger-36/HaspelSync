@@ -57,9 +57,10 @@ export function formatInterval(ms) {
  * (issue #262). The letter is fixed to the unit id rather than to the order of
  * the units, because extra AMS units hang off the first tool of an H3C as units
  * 0 to 3 and keep `A` to `D`. A slot beyond the ninth is not a slot of that
- * unit and yields `Z`. The P3C's AMS 3P is unit 33 with seven slots, labelled
- * `F1` to `F7`. 247 to 253 are the further holders of the H3C, one per
- * tool, see `externalSlotLabel()` in `public/shared.js`.
+ * unit and yields `Z`. The AMS 3P of a P3C is unit 33 with seven slots,
+ * giving `F1` to `F7` the same way (issue #297). 247 to 253 are the further
+ * holders of the H3C, one per tool, see `externalSlotLabel()` in
+ * `public/shared.js`.
  * Anything outside those ranges yields `Z`, which marks a unit this service
  * does not know how to address.
  *

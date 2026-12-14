@@ -3,11 +3,13 @@ import AdmZip from "adm-zip";
 import { Readable, Writable } from "stream";
 import { createInterface } from "readline";
 import { createHash } from "crypto";
-import { createInflateRaw, inflateRawSync } from "zlib";
+import { createInflateRaw, inflateRawSync, constants as zlibConstants } from "zlib";
 
 import { EXTERNAL_SLOT, isExternalSlot, convertAMSandSlot, describeConnectionError, connectionErrorCode } from "./utils.js";
 import { debug, trace } from "./logger.js";
+import { settings } from "./settings.js";
 import { normColor } from "../public/shared.js";
+import { knownSlicedFile, notedSliceInfo, noteSlicedFile, forgetMissingFiles } from "./slicedfiles.js";
 
 /**
  * TLS options for BambuLab's self-signed certificate. The printer presents a
@@ -114,9 +116,11 @@ export async function fetchSliceInfo(printer, jobName, gcodeFile = null, fileNam
         }
 
         let buf = null;
+        let found = null;
         if (loggedIn) {
             try {
-                buf = await findOnPrinter(client, printer, candidates, named, { gcodeFile, running, record });
+                found = await findOnPrinter(client, printer, candidates, named, { gcodeFile, running, record });
+                buf = found?.buf ?? null;
             } catch (err) {
                 // A printer whose FTPS server stops answering halfway, which a
                 // P2S does (control socket timeouts), costs a cloud print nothing
@@ -125,7 +129,8 @@ export async function fetchSliceInfo(printer, jobName, gcodeFile = null, fileNam
             }
         }
 
-        if (!buf && cloudFile) {
+        // Notes that stand in for the file need no link either
+        if (!buf && !found?.note && cloudFile) {
             buf = await downloadCloudFile(printer, cloudFile, record);
             if (buf) {
                 record.path = CLOUD_FILE_PATH;
@@ -138,6 +143,16 @@ export async function fetchSliceInfo(printer, jobName, gcodeFile = null, fileNam
                 console.log(printer.name, printer.logFilePath,
                     `[Print] ${why}, read it from the cloud link of the job instead, ${(buf.length / 1048576).toFixed(1)} MB`);
             }
+        }
+
+        // Read before and unchanged since, see findOnPrinter()
+        const noted = !buf ? notedSliceInfo(found?.note, reportedPlate(gcodeFile)) : null;
+        if (noted) {
+            const parsed = structuredClone(noted);
+            parsed.modelTitle = modelTitleFor(jobName, found.note.modelNames);
+            record.sliceInfo = true;
+            record.noted = true;
+            return parsed;
         }
 
         if (!buf) {
@@ -179,9 +194,23 @@ export async function fetchSliceInfo(printer, jobName, gcodeFile = null, fileNam
         // named after the profile in every report, "0.2mm layer, 2 walls, 15%
         // infill". The model's own title is in the file and nowhere else.
         const model = zip.getEntry("3D/3dmodel.model");
-        parsed.modelTitle = model ? modelTitleFor(jobName, parseModelNames(model.getData().toString("utf8"))) : null;
+        const modelNames = model ? parseModelNames(model.getData().toString("utf8")) : null;
+        parsed.modelTitle = modelNames ? modelTitleFor(jobName, modelNames) : null;
         parsed.extrusion = await readPlateExtrusion(zip, gcodeFile, parsed, printer);
         record.sliceInfo = true;
+
+        // So the next lookup that meets this file again reads nothing, see
+        // slicedfiles.js. A file from the cloud link has no place on the stick
+        if (found?.file && !record.cloud) {
+            const { modelTitle, ...kept } = parsed;
+            noteSlicedFile(printer.id, found.file.path, found.file, {
+                facts: readSlicedFileFacts(zip),
+                md5: createHash("md5").update(buf).digest("hex"),
+                modelNames,
+                plate: reportedPlate(gcodeFile),
+                sliceInfo: kept,
+            });
+        }
 
         trace("gcode", printer.name, printer.logFilePath,
             `[Print] Parsed slice info: ${JSON.stringify(parsed)}`);
@@ -189,6 +218,8 @@ export async function fetchSliceInfo(printer, jobName, gcodeFile = null, fileNam
         return parsed;
     } finally {
         client.close();
+        // The wait before the next attempt counts from here, see sliceFetchRetryDue()
+        record.endedAt = Date.now();
     }
 }
 
@@ -196,12 +227,18 @@ export async function fetchSliceInfo(printer, jobName, gcodeFile = null, fileNam
  * Looks for the sliced file on the printer's storage over FTPS: under every
  * name the job can have, then by listing, see `fetchSliceInfo()`.
  *
+ * A file under one of the names whose notes in slicedfiles.js hold its slice
+ * info for the reported plate, and that is still the same file by its time,
+ * is not downloaded again. That is the restart during a LAN print, and the
+ * reprint of a file printed before.
+ *
  * @param {object} client - the logged in basic-ftp client
- * @param {object} printer - the printer, for the log
+ * @param {object} printer - the printer, for the log and the notes
  * @param {string[]} candidates - every path to try, the remembered one first
  * @param {string[]} named - the paths built from the job's names
  * @param {{gcodeFile: string|null, running: object|null, record: object}} context - see `fetchSliceInfo()`
- * @returns {Promise<Buffer|null>} the whole 3MF, or null when none was found
+ * @returns {Promise<{buf: Buffer|null, note: object|null, file: {path: string, size: number|null, modifiedAt: number|null}}|null>}
+ *   the file found, with its content or with the notes that stand in for it, or null
  */
 async function findOnPrinter(client, printer, candidates, named, { gcodeFile, running, record }) {
     debug("gcode", printer.name, printer.logFilePath,
@@ -215,22 +252,31 @@ async function findOnPrinter(client, printer, candidates, named, { gcodeFile, ru
     const remembered = candidates.length > named.length ? [candidates[0]] : [];
     const stamped = await stampCandidates(client, named);
     const sorted = newestFirst(stamped);
-    const order = [...remembered, ...sorted.map(file => file.path)];
+    const order = [...(await stampCandidates(client, remembered)), ...sorted];
     const present = sorted.filter(file => Number.isFinite(file.modifiedAt));
     if (present.length > 1) {
         console.log(printer.name, printer.logFilePath,
             `[Print] The job's name is on ${present.length} files, reading the newest first: ${present.map(f => `${f.path} (${new Date(f.modifiedAt).toISOString()})`).join(", ")}`);
     }
 
-    let buf = null;
-    for (const path of order) {
+    const plate = reportedPlate(gcodeFile);
+    for (const { path, modifiedAt } of order) {
+        // Only by its time: the size would cost a command per name, and a file
+        // replaced under its name gets a new time
+        const note = Number.isFinite(modifiedAt) ? knownSlicedFile(printer.id, path, { modifiedAt }) : null;
+        if (notedSliceInfo(note, plate)) {
+            record.path = path;
+            console.log(printer.name, printer.logFilePath,
+                `[Print] ${path} is unchanged since it was read on ${new Date(note.seenAt).toISOString()}, its slice info is taken from the notes`);
+            return { buf: null, note, file: { path, size: note.size, modifiedAt } };
+        }
         try {
             const chunks = [];
             const writable = new Writable({
                 write(chunk, _, cb) { chunks.push(chunk); cb(); },
             });
             await client.downloadTo(writable, path);
-            buf = Buffer.concat(chunks);
+            const buf = Buffer.concat(chunks);
             record.path = path;
             debug("gcode", printer.name, printer.logFilePath,
                 `[Print] Downloaded ${path}, ${buf.length} bytes`);
@@ -238,7 +284,7 @@ async function findOnPrinter(client, printer, candidates, named, { gcodeFile, ru
                 console.log(printer.name, printer.logFilePath,
                     `[Print] Sliced file read from where it was found before the restart: ${path}`);
             }
-            break;
+            return { buf, note: null, file: { path, size: buf.length, modifiedAt: Number.isFinite(modifiedAt) ? modifiedAt : null } };
         } catch (err) {
             // Trying the next candidate is the normal path, not a failure:
             // where the file sits depends on how the job was sent. The
@@ -253,17 +299,17 @@ async function findOnPrinter(client, printer, candidates, named, { gcodeFile, ru
         }
     }
 
-    if (!buf && running?.startedAt) {
+    if (running?.startedAt) {
         const found = await findSlicedFileByTime(client, printer, candidates, { gcodeFile, ...running }, record);
         if (found) {
-            buf = found.buf;
             record.path = found.path;
             console.log(printer.name, printer.logFilePath,
-                `[Print] Sliced file found on the stick: ${found.path}, written ${describeOffset(found.modifiedAt - running.startedAt)} the start, ${found.reason}`);
+                `[Print] Sliced file found on the stick: ${found.path}, written ${describeOffset(found.modifiedAt - running.startedAt)} the start, ${found.reason}${found.buf ? "" : ", its slice info taken from the notes"}`);
+            return { buf: found.buf, note: found.note, file: { path: found.path, size: found.size, modifiedAt: found.modifiedAt } };
         }
     }
 
-    return buf;
+    return null;
 }
 
 /**
@@ -358,6 +404,8 @@ export function matchesMd5(buf, md5) {
 async function downloadCloudFile(printer, link, record) {
     if (!cloudLinkUsable(link, Date.now())) {
         record.cloudError = `the job's cloud link expired at ${new Date(link.expiresAt).toISOString()}`;
+        // Its own kind on the print card, see sliceFetchKind() in mqtt.js
+        record.cloudExpired = true;
         return null;
     }
     try {
@@ -403,8 +451,61 @@ export const SLICED_FILE_TIME_WINDOW_MS = 10 * 60 * 1000;
 export const SLICED_FILE_TAIL_BYTES = 128 * 1024;
 
 /**
- * Lists the printer's storage and downloads the 3MF of the running print, for
- * a job whose name does not lead to its file.
+ * How long the pass over older files may run with `SEARCH_OLDER_SLICED_FILES`
+ * on `auto`. What it has not reached by then is left for the next lookup,
+ * which finds the files it did check in the notes, see slicedfiles.js.
+ */
+export const OLDER_SEARCH_BUDGET_MS = 60 * 1000;
+
+/**
+ * Whether a lookup goes on to the older 3MF files on the printer's storage
+ * once nothing written at the print's start is its file, see
+ * `findSlicedFileByTime()`.
+ *
+ * Before the notes in slicedfiles.js and the range reads, that pass downloaded
+ * whole every file whose end did not rule it out: on a P2S with 29 files and a
+ * cloud link from the echo it took two and a half minutes and 22 whole
+ * downloads before the link was tried, which then delivered the file in under
+ * a second (2026-12-03). It still runs only where it can find something the
+ * rest cannot:
+ *
+ * - never for a job that came with a cloud link: the printer writes a cloud
+ *   print onto the stick at its start, under its name, or not at all, so no
+ *   older file can be it
+ * - only on the last attempt: older files do not change between attempts,
+ *   and the cheap looks before it give a file being written at the start the
+ *   time to arrive
+ * - never while `SEARCH_OLDER_SLICED_FILES` is `off`
+ *
+ * What is left are a reprint started on the printer's screen after a restart
+ * of this service, and a print over the LAN the service joined late.
+ *
+ * @param {{cloudFile: object|null, attempt: number}} lookup
+ * @returns {boolean}
+ */
+export function olderFilesDue({ cloudFile, attempt }) {
+    if (olderSearchMode() === "off") return false;
+    if (cloudFile?.url) return false;
+    return attempt >= SLICE_FETCH_ATTEMPTS;
+}
+
+/**
+ * `SEARCH_OLDER_SLICED_FILES` as one of its three values. A boolean from a
+ * development build, before the setting had three, reads as `auto` for true
+ * and `off` for false.
+ *
+ * @returns {"off"|"auto"|"always"}
+ */
+export function olderSearchMode() {
+    const value = settings.SEARCH_OLDER_SLICED_FILES;
+    if (value === true) return "auto";
+    if (value === false) return "off";
+    return value === "off" || value === "always" ? value : "auto";
+}
+
+/**
+ * Lists the printer's storage and finds the 3MF of the running print, for a
+ * job whose name does not lead to its file.
  *
  * Seen on an X2D with a USB stick on 2026-09-26 (issue #179): a MakerWorld
  * model opened in Bambu Studio, changed and sent through the cloud is named
@@ -415,10 +516,18 @@ export const SLICED_FILE_TAIL_BYTES = 128 * 1024;
  * the file.
  *
  * The time a file was written only picks the candidates, see
- * `slicedFileCandidates()`. Each is then downloaded, closest to the start
- * first, and its content decides, see `judgeSlicedFile()` and
- * `settleSlicedFile()`: a stick keeps the files of earlier prints, and two
- * sent a minute apart are both close to the start.
+ * `slicedFileCandidates()`. Each is then judged, closest to the start first,
+ * and its content decides, see `judgeSlicedFile()` and `settleSlicedFile()`: a
+ * stick keeps the files of earlier prints, and two sent a minute apart are
+ * both close to the start.
+ *
+ * A file is read as little as possible. What an earlier lookup found out about
+ * a file that is still the same size and time comes from the notes in
+ * slicedfiles.js and costs nothing on the wire. A file never seen is judged
+ * by its tail and the entries the tail points to, see `readSlicedFileTail()`.
+ * Only a file whose md5 is needed to tell, and the file that is taken, are
+ * downloaded whole, and the taken one not even then when its slice info is in
+ * the notes. The listing also drops the notes of files no longer there.
  *
  * `LIST` on the printer's vsftpd gives the time to the minute only, and in the
  * printer's local notation, so every 3MF is asked for its time with `MDTM`,
@@ -427,14 +536,17 @@ export const SLICED_FILE_TAIL_BYTES = 128 * 1024;
  * fail a fetch that would otherwise have failed anyway.
  *
  * @param {object} client - the logged in basic-ftp client
- * @param {object} printer - the printer, for the log
+ * @param {object} printer - the printer, for the log and the notes
  * @param {string[]} tried - the paths already tried by name, left out here
  * @param {object} running - what the printer reports about the print, see `fetchSliceInfo()`
- * @param {object} record - `printer.lastSliceFetch`, which gets `listed` and `judged`
- * @returns {Promise<{path: string, modifiedAt: number, buf: Buffer, reason: string}|null>}
+ * @param {object} record - `printer.lastSliceFetch`, which gets `listed`, `judged` and the older search's outcome
+ * @returns {Promise<{path: string, size: number|null, modifiedAt: number, buf: Buffer|null, note: object|null, reason: string}|null>}
+ *   the file, with `buf` its content, or `note` when its slice info is in the notes instead
  */
 async function findSlicedFileByTime(client, printer, tried, running, record) {
     const files = [];
+    const listedDirs = [];
+    const listedPaths = [];
     for (const dir of LISTED_DIRECTORIES) {
         let entries;
         try {
@@ -443,17 +555,25 @@ async function findSlicedFileByTime(client, printer, tried, running, record) {
             debug("gcode", printer.name, printer.logFilePath, `[Print] Could not list ${dir}: ${err.message}`);
             continue;
         }
+        listedDirs.push(dir);
         for (const entry of entries) {
             if (!entry.isFile || !/\.3mf$/i.test(entry.name)) continue;
             const path = dir === "/" ? `/${entry.name}` : `${dir}/${entry.name}`;
+            listedPaths.push(path);
             if (tried.includes(path)) continue;
             try {
-                files.push({ path, modifiedAt: (await client.lastMod(path)).getTime() });
+                files.push({
+                    path,
+                    size: Number.isFinite(entry.size) ? entry.size : null,
+                    modifiedAt: (await client.lastMod(path)).getTime(),
+                });
             } catch (err) {
                 debug("gcode", printer.name, printer.logFilePath, `[Print] No time for ${path}: ${err.message}`);
             }
         }
     }
+    const dropped = forgetMissingFiles(printer.id, listedDirs, listedPaths);
+    if (dropped) debug("gcode", printer.name, printer.logFilePath, `[Print] Forgot ${dropped} file(s) no longer on the printer`);
 
     record.listed = files.length;
     debug("gcode", printer.name, printer.logFilePath,
@@ -471,6 +591,27 @@ async function findSlicedFileByTime(client, printer, tried, running, record) {
 
     const judged = [];
     const buffers = new Map();
+    const notes = new Map();
+
+    /** Records a verdict, once per file. */
+    const settle = (file, verdict, how) => {
+        judged.push({ ...file, ...verdict });
+        debug("gcode", printer.name, printer.logFilePath,
+            `[Print] ${file.path}, written ${describeOffset(file.modifiedAt - running.startedAt)} the start, ${how}: ${verdict.verdict}, ${verdict.reason}`);
+        return verdict;
+    };
+
+    /**
+     * The verdict the notes give, when they say enough: facts for the file as
+     * listed, and its md5 too where the print's md5 is what decides.
+     */
+    const judgeFromNote = file => {
+        const note = knownSlicedFile(printer.id, file.path, file);
+        if (!note?.facts) return null;
+        if (expected.md5 && !note.md5) return null;
+        notes.set(file.path, note);
+        return settle(file, judgeSlicedFile({ ...note.facts, fileMd5: note.md5 }, expected), "from the notes");
+    };
 
     /** Downloads one file whole and judges it by everything it says. */
     const judgeWhole = async file => {
@@ -489,25 +630,26 @@ async function findSlicedFileByTime(client, printer, tried, running, record) {
         }
 
         let facts;
+        let modelNames = null;
         try {
-            facts = { ...readSlicedFileFacts(new AdmZip(buf)), fileMd5: createHash("md5").update(buf).digest("hex") };
+            const zip = new AdmZip(buf);
+            facts = readSlicedFileFacts(zip);
+            const model = zip.getEntry("3D/3dmodel.model");
+            if (model) modelNames = parseModelNames(model.getData().subarray(0, 65536).toString("utf8"));
         } catch (err) {
             debug("gcode", printer.name, printer.logFilePath, `[Print] ${file.path} is not a readable archive: ${err.message}`);
             return null;
         }
-
-        const verdict = judgeSlicedFile(facts, expected);
-        judged.push({ ...file, ...verdict });
+        const md5 = createHash("md5").update(buf).digest("hex");
+        noteSlicedFile(printer.id, file.path, { size: buf.length, modifiedAt: file.modifiedAt }, { facts, md5, modelNames });
         buffers.set(file.path, buf);
-        debug("gcode", printer.name, printer.logFilePath,
-            `[Print] ${file.path}, written ${describeOffset(file.modifiedAt - running.startedAt)} the start: ${verdict.verdict}, ${verdict.reason}`);
-        return verdict;
+        return settle(file, judgeSlicedFile({ ...facts, fileMd5: md5 }, expected), "read whole");
     };
 
     const atStart = slicedFileCandidates(files, running.startedAt);
     for (const file of atStart) {
-        const verdict = await judgeWhole(file);
-        // A confirmed file is the answer, the rest need not be downloaded
+        const verdict = judgeFromNote(file) ?? await judgeWhole(file);
+        // A confirmed file is the answer, the rest need not be read
         if (verdict?.verdict === "confirmed") break;
     }
 
@@ -517,70 +659,180 @@ async function findSlicedFileByTime(client, printer, tried, running, record) {
     // Nothing was written at the start, or everything that was is ruled out:
     // the file may be older. A reprint started on the printer's screen takes a
     // file that has been on the stick for days, and a restart of the service
-    // during it has lost the echo that named the file (P2S, 2026-10-02). The
-    // other files are checked by their tail first, which holds the layer count
-    // and the plates and costs a few kilobytes each, and only what that does
-    // not rule out is downloaded whole and judged by its title and ids. Two
-    // files nothing rules out are still a guess, and none is taken then.
-    if (!settled.file && !judged.some(file => file.verdict === "possible")) {
+    // during it has lost the echo that named the file (P2S, 2026-10-02).
+    const older = !settled.file && !judged.some(file => file.verdict === "possible");
+    const mode = olderSearchMode();
+    const olderDue = older && olderFilesDue({ cloudFile: running.cloudFile ?? null, attempt: record.attempt || 0 });
+    // Said on the card and in the log once nothing is found, so the setting
+    // that might have found it is named rather than silently off
+    record.olderSearchOff = older && mode === "off";
+    if (older && !olderDue) {
+        debug("gcode", printer.name, printer.logFilePath, mode === "off"
+            ? "[Print] The older files on the printer are left out, searching them is switched off"
+            : running.cloudFile?.url
+                ? "[Print] The older files on the printer are left out, a cloud print is on the stick from its start or not at all"
+                : `[Print] The older files on the printer are checked on the last attempt, this is attempt ${record.attempt || 0} of ${SLICE_FETCH_ATTEMPTS}`);
+    }
+    if (olderDue) {
+        const startedAt = Date.now();
+        const deadline = mode === "auto" ? startedAt + OLDER_SEARCH_BUDGET_MS : Infinity;
         const rest = files
             .filter(file => !atStart.includes(file))
             .sort((a, b) => b.modifiedAt - a.modifiedAt);
-        if (rest.length) {
-            debug("gcode", printer.name, printer.logFilePath,
-                `[Print] No file written at the start is the print's, checking the other ${rest.length} by their tail`);
-        }
-        const kept = [];
+        // What the notes settle costs nothing, so it goes first, and what they
+        // rule out is never read at all
+        const unknown = [];
         for (const file of rest) {
-            const tail = await readSlicedFileTail(client, file.path);
+            if (!judgeFromNote(file)) unknown.push(file);
+        }
+        if (unknown.length) {
+            debug("gcode", printer.name, printer.logFilePath,
+                `[Print] No file written at the start is the print's, ${rest.length - unknown.length} older file(s) known from the notes, checking the other ${unknown.length} by their tail`);
+        }
+        let checked = 0;
+        for (const file of unknown) {
+            if (judged.some(f => f.verdict === "confirmed")) break;
+            if (Date.now() >= deadline) {
+                record.olderSearchCut = { checked, left: unknown.length - checked };
+                console.log(printer.name, printer.logFilePath,
+                    `[Print] The search of the older files stopped after ${Math.round((Date.now() - startedAt) / 1000)} seconds with ${unknown.length - checked} of ${unknown.length} unread, the next lookup goes on from the notes`);
+                break;
+            }
+            // Known from the notes but short of the md5 the print needs: the
+            // facts still rule out what they can without a read
+            const known = knownSlicedFile(printer.id, file.path, file);
+            const tail = known?.facts ? { facts: known.facts } : await readSlicedFileTail(client, printer, file.path, file.size);
+            checked++;
             if (!tail) {
                 debug("gcode", printer.name, printer.logFilePath, `[Print] ${file.path}: tail not readable, left out`);
                 continue;
             }
-            // No md5 without the whole file; the ids and the titles may be there
-            const verdict = judgeSlicedFile(tail.facts, { ...expected, md5: null });
-            debug("gcode", printer.name, printer.logFilePath, `[Print] ${file.path}, by its tail: ${verdict.verdict}, ${verdict.reason}`);
-            if (verdict.verdict === "rejected") continue;
-            kept.push({ file, confirmed: verdict.verdict === "confirmed" });
+            if (!known?.facts) noteSlicedFile(printer.id, file.path, file, { facts: tail.facts, modelNames: tail.modelNames ?? undefined });
+            if (expected.md5) {
+                // The md5 decides both ways and needs the whole file, but only
+                // for a file its tail does not rule out already
+                const first = judgeSlicedFile(tail.facts, { ...expected, md5: null });
+                if (first.verdict === "rejected") settle(file, first, "by its tail");
+                else await judgeWhole(file);
+            } else {
+                settle(file, judgeSlicedFile(tail.facts, expected), "by its tail");
+            }
         }
-        // A file the tail already proves goes first: it is read whole for its
-        // slice info and ends the search, so the rest costs nothing
-        kept.sort((a, b) => Number(b.confirmed) - Number(a.confirmed));
-        for (const { file } of kept) {
-            const verdict = await judgeWhole(file);
-            if (verdict?.verdict === "confirmed") break;
-        }
-        if (kept.length) {
-            scope = "on the printer";
-            settled = settleSlicedFile(judged, scope);
-        }
+        scope = "on the printer";
+        settled = settleSlicedFile(judged, scope, record.olderSearchCut?.left ?? 0);
     }
 
     record.judged = judged.map(({ path, verdict, reason }) => ({ path, verdict, reason }));
     record.settled = settled.reason;
     if (!settled.file) return null;
-    return { ...settled.file, buf: buffers.get(settled.file.path), reason: settled.reason };
+
+    const file = settled.file;
+    let buf = buffers.get(file.path) ?? null;
+    const note = notes.get(file.path) ?? knownSlicedFile(printer.id, file.path, file);
+    const plate = reportedPlate(running.gcodeFile);
+    if (!buf && !notedSliceInfo(note, plate)) {
+        try {
+            const chunks = [];
+            const writable = new Writable({
+                write(chunk, _, cb) { chunks.push(chunk); cb(); },
+            });
+            await client.downloadTo(writable, file.path);
+            buf = Buffer.concat(chunks);
+        } catch (err) {
+            record.reasons[file.path] = err.message;
+            debug("gcode", printer.name, printer.logFilePath, `[Print] Not at ${file.path}: ${err.message}`);
+            return null;
+        }
+    }
+    return {
+        path: file.path,
+        size: buf ? buf.length : file.size ?? null,
+        modifiedAt: file.modifiedAt,
+        buf,
+        note: buf ? null : note,
+        reason: settled.reason,
+    };
 }
 
 /**
- * Reads the end of a 3MF on the printer and what `slice_info.config` in it
- * says, without downloading the G-code in front of it.
+ * How much of an entry's compressed data is read to get at the head of a
+ * `3dmodel.model`, where the titles and the MakerWorld ids sit. The mesh
+ * behind them can run to megabytes and is never needed.
+ */
+const MODEL_HEAD_BYTES = 64 * 1024;
+
+/**
+ * Reads `length` bytes of a file on the printer from `start` on, without the
+ * rest of it.
+ *
+ * FTP has no download of a range, only a resume at an offset (`REST`) that
+ * runs to the end of the file. So the download is cut off once enough has
+ * arrived, which closes the connection, and the client logs in again for what
+ * comes next. A login costs a second or two; the rest of a 3MF can be many
+ * megabytes. A download that ends before `length`, at the end of the file,
+ * needs no new login.
+ *
+ * @param {object} client - the logged in basic-ftp client, logged in again when it was cut off
+ * @param {object} printer - the printer, for the login
+ * @param {string} path - the file on the printer
+ * @param {number} start - the offset to read from
+ * @param {number} length - how many bytes are wanted
+ * @returns {Promise<Buffer|null>} what was read, null when the download failed
+ */
+async function readFileRange(client, printer, path, start, length) {
+    const chunks = [];
+    let received = 0;
+    const enough = new Error("the range has been read");
+    const writable = new Writable({
+        write(chunk, _, cb) {
+            chunks.push(chunk);
+            received += chunk.length;
+            cb(received >= length ? enough : undefined);
+        },
+    });
+    let ok = true;
+    try {
+        await client.downloadTo(writable, path, start);
+    } catch {
+        ok = received >= length;
+    }
+    if (client.closed) await ftpsAccess(client, printer);
+    return ok ? Buffer.concat(chunks).subarray(0, length) : null;
+}
+
+/**
+ * Reads the end of a 3MF on the printer and what `slice_info.config` and the
+ * head of `3D/3dmodel.model` in it say, without downloading the G-code.
  *
  * FTP resumes a download at an offset (`REST`), which is what the tail read
  * is. A file shorter than the tail is read whole and judged as such. Read
  * off the P2S's stick on 2026-10-02: 26 files in four seconds, where the
  * three Handy files alone would have been nine megabytes.
  *
+ * The tail also holds the zip's central directory, which says where every
+ * entry starts. Two layouts have been seen. Bambu Studio writes
+ * slice_info.config after the G-code, so the tail holds the plates and the
+ * layer count, while `3dmodel.model` with the titles and ids sits at the
+ * front. A file sliced by MakerWorld for Bambu Handy writes it the other way
+ * round. Whichever of the two the tail lacks is read where the directory says
+ * it is, the model only as far as its head. Before that, a file the tail could
+ * not settle was downloaded whole, which on a P2S with 29 files was 22 whole
+ * downloads (2026-12-03).
+ *
  * @param {object} client - the logged in FTPS client
+ * @param {object} printer - the printer, for a login after a range read
  * @param {string} path - the file on the printer
- * @returns {Promise<{facts: object}|null>} the facts the tail holds, null when it cannot be read
+ * @param {number|null} [knownSize] - the size the listing gave, saves asking
+ * @returns {Promise<{facts: object, modelNames: string[]|null}|null>} the facts, null when they cannot be read
  */
-async function readSlicedFileTail(client, path) {
-    let size;
-    try {
-        size = await client.size(path);
-    } catch {
-        return null;
+async function readSlicedFileTail(client, printer, path, knownSize = null) {
+    let size = Number.isFinite(knownSize) ? knownSize : null;
+    if (size == null) {
+        try {
+            size = await client.size(path);
+        } catch {
+            return null;
+        }
     }
     const start = Math.max(0, size - SLICED_FILE_TAIL_BYTES);
     const chunks = [];
@@ -595,19 +847,30 @@ async function readSlicedFileTail(client, path) {
     const buf = Buffer.concat(chunks);
     if (start === 0) {
         try {
-            return { facts: readSlicedFileFacts(new AdmZip(buf)) };
+            const zip = new AdmZip(buf);
+            const model = zip.getEntry("3D/3dmodel.model");
+            return {
+                facts: readSlicedFileFacts(zip),
+                modelNames: model ? parseModelNames(model.getData().toString("utf8")) : null,
+            };
         } catch {
             return null;
         }
     }
-    // Two layouts have been seen. Bambu Studio writes slice_info.config after
-    // the G-code, so the tail holds the plates and the layer count. A file
-    // sliced by MakerWorld for Bambu Handy writes it in front and the
-    // thumbnails after the G-code, and its tail holds 3dmodel.model instead,
-    // with the titles and the ids: that is the file's identity, which proves
-    // more than the layer count rules out. Whatever is there is judged.
-    const sliceInfo = readZipTailEntry(buf, start, "Metadata/slice_info.config");
-    const model = readZipTailEntry(buf, start, "3D/3dmodel.model");
+
+    const directory = readZipDirectory(buf, start) ?? [];
+    let sliceInfo = readZipTailEntry(buf, start, "Metadata/slice_info.config");
+    let model = readZipTailEntry(buf, start, "3D/3dmodel.model");
+    if (!sliceInfo) {
+        const entry = directory.find(e => e.name === "Metadata/slice_info.config");
+        // Small, read whole: the local header and name in front of the data
+        // are a few dozen bytes more than the directory says
+        if (entry) sliceInfo = await readEntry(client, printer, path, entry, entry.compressedSize);
+    }
+    if (!model) {
+        const entry = directory.find(e => e.name === "3D/3dmodel.model");
+        if (entry) model = await readEntry(client, printer, path, entry, Math.min(entry.compressedSize, MODEL_HEAD_BYTES));
+    }
     if (!sliceInfo && !model) return null;
     const xml = sliceInfo ? sliceInfo.toString("utf8") : "";
     const head = model ? model.subarray(0, 65536).toString("utf8") : "";
@@ -620,23 +883,37 @@ async function readSlicedFileTail(client, path) {
             modelId: ids.modelId,
             profileId: ids.profileId,
         },
+        modelNames: head ? parseModelNames(head) : null,
     };
 }
 
 /**
- * One entry out of the tail of a zip file, when the tail holds it.
+ * One zip entry of a file on the printer, read where the central directory
+ * says it starts, `compressed` bytes of its data at most.
+ *
+ * @returns {Promise<Buffer|null>}
+ */
+async function readEntry(client, printer, path, entry, compressed) {
+    // The local header is 30 bytes plus the name and an extra field, which
+    // the directory does not give the length of; 1 KB covers both
+    const bytes = await readFileRange(client, printer, path, entry.localOffset, 30 + 1024 + compressed);
+    return bytes ? readZipEntryAt(bytes, entry) : null;
+}
+
+/**
+ * The central directory of a zip file, read out of its tail: every entry's
+ * name, compression, sizes and where its local header starts.
  *
  * The central directory sits at the end of a zip and says where each entry's
- * local header is, so the tail of a file is enough to read the entries that
- * were written last. Entries in front of the tail, zip64 archives and
- * compression methods other than deflate and stored give null.
+ * local header is, so the tail of a file is enough to know where everything
+ * else in it is. A tail that does not hold the whole directory, and a zip64
+ * archive, give null.
  *
  * @param {Buffer} tail - the last bytes of the file
  * @param {number} tailStart - the file offset the tail begins at
- * @param {string} name - the entry name, as the archive spells it
- * @returns {Buffer|null} the entry's content
+ * @returns {{name: string, method: number, compressedSize: number, size: number, localOffset: number}[]|null}
  */
-export function readZipTailEntry(tail, tailStart, name) {
+export function readZipDirectory(tail, tailStart) {
     // End of central directory record: signature, then the directory's size
     // and offset, with a comment of up to 64 KB after it
     let eocd = -1;
@@ -650,34 +927,81 @@ export function readZipTailEntry(tail, tailStart, name) {
     let at = cdOffset - tailStart;
     if (at < 0 || at + cdSize > tail.length) return null;
 
+    const entries = [];
     const end = at + cdSize;
     while (at + 46 <= end && tail.readUInt32LE(at) === 0x02014b50) {
-        const method = tail.readUInt16LE(at + 10);
-        const compressedSize = tail.readUInt32LE(at + 20);
         const nameLength = tail.readUInt16LE(at + 28);
         const extraLength = tail.readUInt16LE(at + 30);
         const commentLength = tail.readUInt16LE(at + 32);
-        const localOffset = tail.readUInt32LE(at + 42);
-        const entryName = tail.toString("utf8", at + 46, at + 46 + nameLength);
+        entries.push({
+            name: tail.toString("utf8", at + 46, at + 46 + nameLength),
+            method: tail.readUInt16LE(at + 10),
+            compressedSize: tail.readUInt32LE(at + 20),
+            size: tail.readUInt32LE(at + 24),
+            localOffset: tail.readUInt32LE(at + 42),
+        });
         at += 46 + nameLength + extraLength + commentLength;
-        if (entryName !== name) continue;
+    }
+    return entries;
+}
 
-        const local = localOffset - tailStart;
-        if (local < 0 || local + 30 > tail.length || tail.readUInt32LE(local) !== 0x04034b50) return null;
-        const dataAt = local + 30 + tail.readUInt16LE(local + 26) + tail.readUInt16LE(local + 28);
-        if (dataAt + compressedSize > tail.length) return null;
-        const data = tail.subarray(dataAt, dataAt + compressedSize);
-        if (method === 0) return Buffer.from(data);
-        if (method === 8) {
-            try {
-                return inflateRawSync(data);
-            } catch {
-                return null;
-            }
-        }
+/**
+ * The content of one zip entry out of bytes read from the file, starting at
+ * its local header.
+ *
+ * Bytes that stop short of the end of the entry give what they hold: a
+ * deflated entry is inflated as far as it goes, which is how the head of a
+ * `3dmodel.model` of several megabytes is read from its first few kilobytes.
+ * Compression methods other than deflate and stored give null.
+ *
+ * @param {Buffer} bytes - the file from the entry's local header on
+ * @param {{method: number, compressedSize: number}} entry - see `readZipDirectory()`
+ * @returns {Buffer|null}
+ */
+export function readZipEntryAt(bytes, entry) {
+    if (bytes.length < 30 || bytes.readUInt32LE(0) !== 0x04034b50) return null;
+    const dataAt = 30 + bytes.readUInt16LE(26) + bytes.readUInt16LE(28);
+    if (dataAt > bytes.length) return null;
+    const data = bytes.subarray(dataAt, Math.min(bytes.length, dataAt + entry.compressedSize));
+    if (entry.method === 0) return Buffer.from(data);
+    if (entry.method !== 8) return null;
+    try {
+        // A sync flush inflates what is there instead of failing on the
+        // missing end of a stream that was only read in part
+        return inflateRawSync(data, { finishFlush: zlibConstants.Z_SYNC_FLUSH });
+    } catch {
         return null;
     }
-    return null;
+}
+
+/**
+ * One entry out of the tail of a zip file, when the tail holds it.
+ *
+ * Entries in front of the tail, zip64 archives and compression methods other
+ * than deflate and stored give null.
+ *
+ * @param {Buffer} tail - the last bytes of the file
+ * @param {number} tailStart - the file offset the tail begins at
+ * @param {string} name - the entry name, as the archive spells it
+ * @returns {Buffer|null} the entry's content
+ */
+export function readZipTailEntry(tail, tailStart, name) {
+    const entry = readZipDirectory(tail, tailStart)?.find(e => e.name === name);
+    if (!entry) return null;
+    const local = entry.localOffset - tailStart;
+    if (local < 0) return null;
+    // Whole, or not at all: a tail that cuts the entry short is not this case
+    const bytes = tail.subarray(local);
+    if (bytes.length < 30 || bytes.readUInt32LE(0) !== 0x04034b50) return null;
+    const dataAt = 30 + bytes.readUInt16LE(26) + bytes.readUInt16LE(28);
+    if (dataAt + entry.compressedSize > bytes.length) return null;
+    if (entry.method === 0) return Buffer.from(bytes.subarray(dataAt, dataAt + entry.compressedSize));
+    if (entry.method !== 8) return null;
+    try {
+        return inflateRawSync(bytes.subarray(dataAt, dataAt + entry.compressedSize));
+    } catch {
+        return null;
+    }
 }
 
 /**
@@ -1018,13 +1342,20 @@ export function judgeSlicedFile(facts, expected) {
  * when it is the only one: two possible files close to the start would be a
  * guess, and a booking on the wrong file is worse than no booking.
  *
+ * A search that stopped before every file was read takes a confirmed file
+ * only: the only possible file among those read is not the only one there
+ * is. Seen on the P2S on 2026-12-14 with the budget cut short on purpose, six
+ * files unread and one possible taken.
+ *
  * @param {{path: string, verdict: string}[]} judged - in the order they were tried
  * @param {string} [scope] - which files were judged, for the reason: "written at the start" or "on the printer"
+ * @param {number} [unread] - files the search left unread, see `OLDER_SEARCH_BUDGET_MS`
  * @returns {{file: object|null, reason: string}}
  */
-export function settleSlicedFile(judged, scope = "written at the start") {
+export function settleSlicedFile(judged, scope = "written at the start", unread = 0) {
     const confirmed = judged.find(file => file.verdict === "confirmed");
     if (confirmed) return { file: confirmed, reason: confirmed.reason };
+    if (unread > 0) return { file: null, reason: `${unread} files ${scope} were left unread, so a file that nothing rules out is not taken on its own` };
     const possible = judged.filter(file => file.verdict === "possible");
     if (possible.length === 1) return { file: possible[0], reason: `the only file ${scope} that nothing rules out` };
     if (possible.length > 1) return { file: null, reason: `${possible.length} files ${scope} could be it, so none is taken` };
@@ -1785,7 +2116,9 @@ export const SLICE_FETCH_ATTEMPTS = 3;
  * a printer copying the job to its USB stick after it has started.
  *
  * So a fetch that found nothing is repeated, `SLICE_FETCH_RETRY_MS` after the
- * last one and up to `SLICE_FETCH_ATTEMPTS` times in all. A file that was
+ * last one ended and up to `SLICE_FETCH_ATTEMPTS` times in all. Counted from
+ * its start, a login that timed out after 20 seconds was tried again 10 seconds
+ * later, while the log line said 30. A file that was
  * found but carried no slice info is not retried: the file will not change.
  *
  * @param {object|null} record - `printer.lastSliceFetch`
@@ -1795,7 +2128,7 @@ export const SLICE_FETCH_ATTEMPTS = 3;
 export function sliceFetchRetryDue(record, now) {
     if (!record || record.path) return false;
     if ((record.attempt || 1) >= SLICE_FETCH_ATTEMPTS) return false;
-    return now - record.at >= SLICE_FETCH_RETRY_MS;
+    return now - (record.endedAt ?? record.at) >= SLICE_FETCH_RETRY_MS;
 }
 
 /**

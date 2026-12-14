@@ -94,7 +94,7 @@ Where on the stick the file lands and what it is called differs. A P2S writes `/
 [LOG] Bambu Lab X2D - [Print] Sliced file found on the stick: /CartPicker.gcode.3mf, written 2 seconds after the start, its md5 is the one Bambu Studio sent
 ```
 
-When no file was written at the start, or every one that was is ruled out, the other 3MF files on the stick are checked as well, newest first: a reprint started on the printer's screen takes a file that has been on the stick for days. Each is read from its end only, where the layer count and the plates sit, and only a file that does not contradict the printer is downloaded whole and checked by its title and ids. Two files nothing rules out are still a guess, and none is taken. The log reads the same, with the file's age in place of the seconds:
+When no file was written at the start, or every one that was is ruled out, the other 3MF files on the stick are checked as well, newest first, once per print on the last of the three attempts. A reprint started on the printer's screen after a restart takes a file that has been on the stick for days, and a print over the LAN that was already running when the service connected has no name that leads to its file, so both need it. It is never done for a cloud print, which is on the stick from its start or not at all. Each file is read from its end, where the layer count, the plates and the zip's table of contents sit, and from there only the few kilobytes with its title and ids. Only the file that is taken is downloaded whole. Whatever was read is remembered in `printers/slicedfiles.json`, so a file is never read twice while it stays the same, and a file that was printed before needs no download at all. **Search older files on the printer** in the advanced part of the Tracking card decides how far it goes: **auto**, the default, stops after a minute and goes on from there with the next print, **always** searches to the end, **off** never searches. The print card says when a file was not found because the search was off or cut short, and its i links to the setting. Two files nothing rules out are still a guess, and none is taken. The log reads the same, with the file's age in place of the seconds:
 
 ```bash
 [LOG] Bambu Lab P2S - [Print] Sliced file found on the stick: /cache/0.2mm layer, 2 walls, 15% infill.gcode.3mf, written 34 minutes before the start, its title is the job name
@@ -114,9 +114,30 @@ The printer announces such a job with the link it downloads it from, and when no
 [LOG] Bambu Lab X1C - [Print] The sliced file is not on the printer, read it from the cloud link of the job instead, 20.8 MB
 ```
 
-The link is valid for an hour after the start. A restart of the service later than that, or a link the cloud refuses, ends with the reason after the usual line: "No sliced file on the printer under ..., and the job's cloud link expired at ...". The link itself is never written to the log, and it is kept in `printstate.json` only, which is not part of the diagnostics export.
+Not every printer leaves the stick out. With **Save sent files to external storage** switched on in the printer's settings, the printer writes a cloud print onto the stick as well, and the service finds it there like any other. Confirmed on a P2S and an H2C. Whether the option is on differs from printer to printer and not every installation has touched it, so check it on the printer's screen when cloud prints are not found on the stick.
+
+The link is valid for an hour after the start. Once the file has been read from it, what was read is kept in `printstate.json` as well, so a restart of the service later in the print still books it. **Keep the slice info of a cloud print** in the advanced part of the Tracking card, on by default, switches this off; only the link is kept then:
+
+```
+[LOG] Bambu Lab X1C - [Print] Slice info read from the cloud download before the restart: 2 filament(s), 180 layers, layers weighed from the G-code for 2 filament(s)
+```
+
+A restart later than an hour into the print, before the file was read or with "Keep the slice info of a cloud print" switched off, or a link the cloud refuses, ends with the reason after the usual line: "No sliced file on the printer under ..., and the job's cloud link expired at ...". The print card then reads "The cloud link of this print has expired and the printer has no copy". The link itself is never written to the log, and it is kept in `printstate.json` only, which is not part of the diagnostics export.
 
 The i at the end of the line on the print card opens the same advice in the Web UI, with the printer's answer as the log has it.
+
+### A print that was already running
+
+The printer names the file of a print and the cloud link it came with once, when the job is sent. When the service connects after that, after a restart of the service or its container or while the printer was offline at the start, that message is gone, and the log says so right after the connection:
+
+```
+[LOG] Bambu Lab X1C - [Print] "02_Lid" was already running when the connection was made, so its start and the cloud link it may have come with were missed
+[LOG] Bambu Lab X1C - [Print] Print running: "02_Lid", fetching slice info via FTPS...
+```
+
+A print sent over the LAN is still found on the stick. A cloud print from Bambu Studio 2.9.2 or newer reaches it only when **Save sent files to external storage** is switched on in the printer's settings, see above. Without it nothing can be booked for such a print: the print card reads "This print was already running when this service connected", and the report of the print says the same. The next print is tracked as usual.
+
+This is not what a restart during a print the service saw begin does. The start, the slots, the path of the sliced file and, for a cloud print, what was read from its link (unless **Keep the slice info of a cloud print** is off) are kept in `printstate.json` until the print ends, and the log says "Found "..." already running" instead.
 
 ## The printer does not answer the file transfer
 

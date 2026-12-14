@@ -116,6 +116,23 @@ export const SETTINGS_SCHEMA = {
         label: "Assign 3rd party spools automatically",
         description: "Links a spool without an RFID tag to the one Spoolman spool of the same material and colour, when there is exactly one that carries no tag and sits in no other slot. With two or more the slot waits for a choice in the Web UI. Nothing is created in Spoolman.",
     },
+    KEEP_CLOUD_SLICE_INFO: {
+        type: "boolean",
+        default: true,
+        group: "tracking",
+        advanced: true,
+        label: "Keep the slice info of a cloud print",
+        description: "Keeps what was read from a cloud print's sliced file in printers/printstate.json until the print ends, so a restart of the service more than an hour into the print still books it. The cloud link the file comes from is valid for an hour only. Switched off, only the link is kept, and such a restart books nothing.",
+    },
+    SEARCH_OLDER_SLICED_FILES: {
+        type: "enum",
+        options: ["off", "auto", "always"],
+        default: "auto",
+        group: "tracking",
+        advanced: true,
+        label: "Search older files on the printer",
+        description: "When the sliced file of a print is neither under its name nor written at its start, also checks the older 3MF files on the USB stick or SD card. A reprint started on the printer's screen needs it after a restart of this service, and so does a print over the LAN that was already running when this service connected. Every file is read once and remembered in printers/slicedfiles.json, so later searches skip it. Auto stops after a minute and goes on from there on the next print, always searches to the end, off never searches. It runs once per print, on the last attempt, and never for a cloud print.",
+    },
     PRINT_RESET_MINUTES: {
         type: "integer",
         default: 10,
@@ -413,7 +430,9 @@ export function coerceSetting(key, raw) {
             if (!resolved.valid) return { error: `MODE "${resolved.raw}" is not valid, use "automatic" or "manual"` };
             return { value: resolved.mode };
         }
-        const value = String(raw).trim().toLowerCase();
+        let value = String(raw).trim().toLowerCase();
+        // An on/off switch in the development builds before it had three values
+        if (key === "SEARCH_OLDER_SLICED_FILES" && (value === "true" || value === "false")) value = value === "true" ? "auto" : "off";
         if (!field.options.includes(value)) return { error: `${key} must be one of ${field.options.join(", ")}` };
         return { value };
     }

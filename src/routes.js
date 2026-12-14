@@ -789,6 +789,8 @@ export function registerRoutes(app, printers) {
                 kind: sliceFetchKind(lookup, printer.joinedRunning),
                 // The search over older files was off, which the card names
                 olderSearchOff: !!lookup.olderSearchOff,
+                // Or it ran out of time on auto, with this many files unread
+                olderSearchLeft: lookup.olderSearchCut?.left ?? 0,
                 reason: sliceFetchFailure(lookup),
             }
             : null;

@@ -30,6 +30,9 @@ export const presetsPath = path.join(dataDir, "presets.json");
 // The start time of the print each printer is running, so a restart of the
 // service does not lose it, see src/printstate.js
 export const printStatePath = path.join(dataDir, "printstate.json");
+// What is known about the 3MF files on each printer's storage, so a file is
+// read at most once while it stays unchanged, see src/slicedfiles.js
+export const slicedFilesPath = path.join(dataDir, "slicedfiles.json");
 // Runtime configuration edited through the Web UI, see settings.js.
 export const settingsPath = path.join(dataDir, "settings.json");
 // API keys for callers that are not a browser, see apikeys.js. Its own file

@@ -2895,7 +2895,7 @@ document.addEventListener("DOMContentLoaded", () => {
         card.innerHTML = html;
 
         for (const button of card.querySelectorAll("[data-lookup-help]")) {
-            button.onclick = () => showLookupHelpDialog(button.dataset.lookupHelp, printData.sliceFetch?.reason || null, !!printData.sliceFetch?.olderSearchOff);
+            button.onclick = () => showLookupHelpDialog(button.dataset.lookupHelp, printData.sliceFetch?.reason || null, olderSearchOf(printData.sliceFetch));
         }
 
         for (const summaryButton of card.querySelectorAll("[data-print-summary]")) {
@@ -3232,6 +3232,14 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     /**
+     * What the help says about the older files, out of `sliceFetch` or a
+     * print's summary, which carry it the same way.
+     */
+    function olderSearchOf(source) {
+        return { off: !!source?.olderSearchOff, left: Number(source?.olderSearchLeft) || 0 };
+    }
+
+    /**
      * Why the sliced file of the running print is not read, and what to do.
      *
      * Opened from the i next to the line on the print card. The line says
@@ -3242,9 +3250,9 @@ document.addEventListener("DOMContentLoaded", () => {
      *
      * @param {string} kind - `connection`, `missing`, `storage`, `joined` or `cloudExpired`
      * @param {string|null} reason - what the printer answered, from `/api/print`
-     * @param {boolean} [olderSearchOff] - the older files were left out because their search is off
+     * @param {{off: boolean, left: number}} [older] - the older files were left out because their search is off, or this many were left unread when it ran out of time
      */
-    function showLookupHelpDialog(kind, reason, olderSearchOff = false) {
+    function showLookupHelpDialog(kind, reason, older = { off: false, left: 0 }) {
         const help = LOOKUP_HELP[kind] ? kind : "missing";
         const dialog = document.getElementById("lookup-help-dialog");
         document.getElementById("lookup-help-title").textContent = t(`dashboard.print.help.${help}.title`);
@@ -3260,8 +3268,10 @@ document.addEventListener("DOMContentLoaded", () => {
         html += "</ol>";
         // The search that might have found it is off by default, because a P1
         // spends minutes on it; the reader is told so instead of guessing
-        if (olderSearchOff && (help === "missing" || help === "joined")) {
+        if (older.off && (help === "missing" || help === "joined")) {
             html += `<p>${escapeHtml(t("dashboard.print.help.olderOff"))} <a href="settings.html#tracking">${escapeHtml(t("dashboard.print.help.olderOffLink"))}</a></p>`;
+        } else if (older.left > 0 && (help === "missing" || help === "joined")) {
+            html += `<p>${escapeHtml(t("dashboard.print.help.olderCut", { count: older.left }))} <a href="settings.html#tracking">${escapeHtml(t("dashboard.print.help.olderOffLink"))}</a></p>`;
         }
         html += `<p><a href="${LOOKUP_HELP[help].url}" target="_blank" rel="noopener">${escapeHtml(t("dashboard.print.help.more"))}</a></p>`;
         document.getElementById("lookup-help-content").innerHTML = html;
@@ -3325,7 +3335,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // print ran, which is gone by now; the other two quote the printer's
         // answer, and that answer is in the log, not in the summary.
         if (summary.reason) {
-            const help = summary.reason === "joined" || summary.reason === "cloudExpired" || (summary.reason === "missing" && summary.olderSearchOff)
+            const help = summary.reason === "joined" || summary.reason === "cloudExpired" || (summary.reason === "missing" && (summary.olderSearchOff || summary.olderSearchLeft > 0))
                 ? ` <button type="button" class="gc-card-help" data-summary-help="${summary.reason}" title="${escapeHtml(t("dashboard.print.helpButton"))}" aria-label="${escapeHtml(t("dashboard.print.helpButton"))}">i</button>`
                 : "";
             html += `<p class="gc-required">${escapeHtml(t(`dashboard.result.reason.${summary.reason}`))}${help}</p>`;
@@ -3427,7 +3437,7 @@ document.addEventListener("DOMContentLoaded", () => {
             });
         }
         for (const button of content.querySelectorAll("[data-summary-help]")) {
-            button.addEventListener("click", () => showLookupHelpDialog(button.dataset.summaryHelp, null, !!summary.olderSearchOff));
+            button.addEventListener("click", () => showLookupHelpDialog(button.dataset.summaryHelp, null, olderSearchOf(summary)));
         }
         document.getElementById("print-summary-close").onclick = () => dialog.close();
         dialog.showModal();

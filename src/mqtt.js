@@ -356,7 +356,11 @@ export function sliceFetchFailure(record) {
     const listed = typeof record.listed === "number"
         ? `. Listed ${record.listed} 3MF files on the printer: ${record.settled || "no 3MF was written at the start"}`
         : "";
-    const older = record.olderSearchOff ? ", and the older files were not searched, \"Search older files on the printer\" is off" : "";
+    const older = record.olderSearchOff
+        ? ", and the older files were not searched, \"Search older files on the printer\" is off"
+        : record.olderSearchCut
+            ? `, and the search of the older files stopped after a minute with ${record.olderSearchCut.left} unread`
+            : "";
     return `No sliced file on the printer under ${tried.join(", ")}${listed}${older}${cloud}`;
 }
 
@@ -1079,6 +1083,7 @@ export async function handlePrintStateChange(printer, print) {
             const kind = sliceFetchKind(printer.lastSliceFetch, printer.joinedRunning);
             summary.reason = kind;
             summary.olderSearchOff = !!printer.lastSliceFetch?.olderSearchOff;
+            summary.olderSearchLeft = printer.lastSliceFetch?.olderSearchCut?.left ?? 0;
             summary.note = unbookedNote(kind);
             console.log(printer.name, printer.logFilePath, `[Print] ${newState}, nothing booked: ${summary.note}`);
             return;

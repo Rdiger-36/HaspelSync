@@ -3,7 +3,7 @@ import "./helpers/tempdata.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { handlePrintStateChange, notePrintCommand, sliceFetchKind, unbookedNote } from "../src/mqtt.js";
+import { handlePrintStateChange, notePrintCommand, adoptLateCommand, sliceFetchKind, unbookedNote } from "../src/mqtt.js";
 import { rememberPrintStart, rememberSliceInfo, recallSliceInfo, recallSliceSource, forgetPrintStart } from "../src/printstate.js";
 import { settings } from "../src/settings.js";
 
@@ -105,6 +105,57 @@ test("a print that starts while connected was not joined, and neither was one wh
     await handlePrintStateChange(echoed, { gcode_state: "PREPARE", subtask_name: "02_Lid", layer_num: 0 });
     assert.equal(echoed.joinedRunning, false);
     forgetPrintStart("UNBOOKED");
+});
+
+test("an echo that comes after the start is taken for the running print", async () => {
+    // The order the issue suspected: RUNNING first, the command a moment later
+    const late = printer({ id: "LATE" });
+    await handlePrintStateChange(late, { gcode_state: "IDLE" });
+    await handlePrintStateChange(late, { gcode_state: "RUNNING", subtask_name: "02_Lid", layer_num: 1 });
+    assert.equal(late.currentCloudFile, null);
+    late.pendingCloudFile = { jobName: "02_Lid", url: "https://example.invalid/02_Lid.3mf", expiresAt: Date.now() + 3600_000, md5: "ab" };
+    late.pendingIdentity = { jobName: "02_Lid", md5: "ab", plate: 1 };
+    late.pendingMapping = { jobName: "02_Lid", slots: ["A2"], at: Date.now() };
+
+    assert.equal(adoptLateCommand(late, "02_Lid"), true);
+    assert.equal(late.currentCloudFile.url, "https://example.invalid/02_Lid.3mf");
+    assert.equal(late.currentIdentity.md5, "ab");
+    assert.deepEqual(late.currentMapping, ["A2"]);
+    // Spent, so a reprint of the same name does not take them
+    assert.equal(late.pendingCloudFile, null);
+    assert.equal(late.pendingMapping, null);
+    forgetPrintStart("LATE");
+});
+
+test("a late echo takes nothing from another job, an ended print, or what the print already has", async () => {
+    const echo = jobName => ({ jobName, url: "https://example.invalid/x.3mf", expiresAt: null, md5: null });
+
+    const other = printer({ currentGcodeState: "RUNNING", currentJobName: "Bracket", pendingCloudFile: echo("02_Lid") });
+    assert.equal(adoptLateCommand(other, "02_Lid"), false);
+    assert.equal(other.currentCloudFile, undefined);
+    // Still waiting for its own start
+    assert.notEqual(other.pendingCloudFile, null);
+
+    const ended = printer({ currentGcodeState: "FINISH", currentJobName: "02_Lid", pendingCloudFile: echo("02_Lid") });
+    assert.equal(adoptLateCommand(ended, "02_Lid"), false);
+
+    const known = { url: "https://example.invalid/before.3mf", expiresAt: null, md5: null };
+    const reported = printer({
+        currentGcodeState: "RUNNING", currentJobName: "02_Lid", currentCloudFile: known,
+        currentMapping: ["A4"], mappingReported: true,
+        pendingCloudFile: echo("02_Lid"), pendingMapping: { jobName: "02_Lid", slots: ["A1"] },
+    });
+    assert.equal(adoptLateCommand(reported, "02_Lid"), false);
+    assert.equal(reported.currentCloudFile, known);
+    assert.deepEqual(reported.currentMapping, ["A4"]);
+
+    // A print whose file was read takes the slots, and looks for nothing
+    const read = printer({
+        currentGcodeState: "RUNNING", currentJobName: "02_Lid", currentSliceInfo: { filaments: [], totalLayers: 1 },
+        pendingCloudFile: echo("02_Lid"), pendingMapping: { jobName: "02_Lid", slots: ["A1"] },
+    });
+    assert.equal(adoptLateCommand(read, "02_Lid"), false);
+    assert.deepEqual(read.currentMapping, ["A1"]);
 });
 
 test("a reconnect that finds a new print running joined it, one that finds the same print did not", async () => {

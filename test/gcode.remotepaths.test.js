@@ -247,6 +247,13 @@ test("a guess between two files books nothing", () => {
     assert.match(settleSlicedFile([possible, other]).reason, /2 files/);
     assert.equal(settleSlicedFile([rejected]).file, null);
     assert.equal(settleSlicedFile([]).file, null);
+
+    // A search cut short by its budget: the only possible file among those
+    // read is not the only one there is, a confirmed one still is the answer.
+    // P2S, 2026-12-14: six files unread and one possible taken
+    assert.equal(settleSlicedFile([rejected, possible], "on the printer", 6).file, null);
+    assert.match(settleSlicedFile([rejected, possible], "on the printer", 6).reason, /6 files on the printer were left unread/);
+    assert.equal(settleSlicedFile([possible, confirmed], "on the printer", 6).file, confirmed);
 });
 
 test("an entry at the end of a zip is read from its tail alone", () => {

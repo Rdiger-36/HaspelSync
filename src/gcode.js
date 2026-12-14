@@ -719,7 +719,7 @@ async function findSlicedFileByTime(client, printer, tried, running, record) {
             }
         }
         scope = "on the printer";
-        settled = settleSlicedFile(judged, scope);
+        settled = settleSlicedFile(judged, scope, record.olderSearchCut?.left ?? 0);
     }
 
     record.judged = judged.map(({ path, verdict, reason }) => ({ path, verdict, reason }));
@@ -1342,13 +1342,20 @@ export function judgeSlicedFile(facts, expected) {
  * when it is the only one: two possible files close to the start would be a
  * guess, and a booking on the wrong file is worse than no booking.
  *
+ * A search that stopped before every file was read takes a confirmed file
+ * only: the only possible file among those read is not the only one there
+ * is. Seen on the P2S on 2026-12-14 with the budget cut short on purpose, six
+ * files unread and one possible taken.
+ *
  * @param {{path: string, verdict: string}[]} judged - in the order they were tried
  * @param {string} [scope] - which files were judged, for the reason: "written at the start" or "on the printer"
+ * @param {number} [unread] - files the search left unread, see `OLDER_SEARCH_BUDGET_MS`
  * @returns {{file: object|null, reason: string}}
  */
-export function settleSlicedFile(judged, scope = "written at the start") {
+export function settleSlicedFile(judged, scope = "written at the start", unread = 0) {
     const confirmed = judged.find(file => file.verdict === "confirmed");
     if (confirmed) return { file: confirmed, reason: confirmed.reason };
+    if (unread > 0) return { file: null, reason: `${unread} files ${scope} were left unread, so a file that nothing rules out is not taken on its own` };
     const possible = judged.filter(file => file.verdict === "possible");
     if (possible.length === 1) return { file: possible[0], reason: `the only file ${scope} that nothing rules out` };
     if (possible.length > 1) return { file: null, reason: `${possible.length} files ${scope} could be it, so none is taken` };

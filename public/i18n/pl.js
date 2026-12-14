@@ -26,8 +26,8 @@ I18N.register("pl", "Polski", {
     "menu.server": "Serwer",
     "menu.settings": "Ustawienia",
     "menu.showOnDashboard": "Pokaż na pulpicie",
-    "menu.theme": "Tryb jasny i ciemny",
-    "menu.themeToggle": "Przełącz tryb ciemny",
+    "menu.theme": "Motyw: {mode}",
+    "menu.themeToggle": "Zmień motyw, obecnie {mode}",
     "menu.updateAvailable": "Dostępna aktualizacja: {latest}",
 
     // Dashboard
@@ -842,8 +842,9 @@ I18N.register("pl", "Polski", {
     "settings.ui.languageHelp": "Język stron, stosowany od razu i zapamiętywany w tej przeglądarce. Wpisy w logach i wszystkie dane zwracane przez API pozostają po angielsku.",
     "settings.ui.theme": "Motyw",
     "settings.ui.themeDark": "Ciemny",
-    "settings.ui.themeHelp": "Ta sama opcja co ikona księżyca w pasku menu, zapamiętywana w tej przeglądarce.",
+    "settings.ui.themeHelp": "Ten sam przełącznik co ikona motywu w pasku menu, zapamiętywany w tej przeglądarce. Systemowy dopasowuje się do urządzenia.",
     "settings.ui.themeLight": "Jasny",
+    "settings.ui.themeSystem": "Systemowy",
     "settings.ui.thisBrowser": "ta przeglądarka",
     "settings.ui.title": "Interfejs WWW",
     "settings.unknown": "nieznane",

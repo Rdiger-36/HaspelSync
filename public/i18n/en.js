@@ -29,8 +29,8 @@ I18N.register("en", "English", {
     "menu.server": "Server",
     "menu.settings": "Settings",
     "menu.showOnDashboard": "Show on the dashboard",
-    "menu.theme": "Light and dark mode",
-    "menu.themeToggle": "Toggle dark mode",
+    "menu.theme": "Theme: {mode}",
+    "menu.themeToggle": "Switch theme, currently {mode}",
     "menu.updateAvailable": "Update available: {latest}",
 
     // Dashboard
@@ -845,8 +845,9 @@ I18N.register("en", "English", {
     "settings.ui.languageHelp": "The language of the pages, applied at once and kept per browser. Log lines and everything the API hands out stay English.",
     "settings.ui.theme": "Theme",
     "settings.ui.themeDark": "Dark",
-    "settings.ui.themeHelp": "The same switch as the moon in the menu bar, kept per browser.",
+    "settings.ui.themeHelp": "The same switch as the theme button in the menu bar, kept per browser. System follows your device.",
     "settings.ui.themeLight": "Light",
+    "settings.ui.themeSystem": "System",
     "settings.ui.thisBrowser": "this browser",
     "settings.ui.title": "Web UI",
     "settings.unknown": "unknown",

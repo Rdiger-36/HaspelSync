@@ -190,6 +190,8 @@ export async function fetchSliceInfo(printer, jobName, gcodeFile = null, fileNam
         return parsed;
     } finally {
         client.close();
+        // The wait before the next attempt counts from here, see sliceFetchRetryDue()
+        record.endedAt = Date.now();
     }
 }
 
@@ -1832,7 +1834,9 @@ export const SLICE_FETCH_ATTEMPTS = 3;
  * a printer copying the job to its USB stick after it has started.
  *
  * So a fetch that found nothing is repeated, `SLICE_FETCH_RETRY_MS` after the
- * last one and up to `SLICE_FETCH_ATTEMPTS` times in all. A file that was
+ * last one ended and up to `SLICE_FETCH_ATTEMPTS` times in all. Counted from
+ * its start, a login that timed out after 20 seconds was tried again 10 seconds
+ * later, while the log line said 30. A file that was
  * found but carried no slice info is not retried: the file will not change.
  *
  * @param {object|null} record - `printer.lastSliceFetch`
@@ -1842,7 +1846,7 @@ export const SLICE_FETCH_ATTEMPTS = 3;
 export function sliceFetchRetryDue(record, now) {
     if (!record || record.path) return false;
     if ((record.attempt || 1) >= SLICE_FETCH_ATTEMPTS) return false;
-    return now - record.at >= SLICE_FETCH_RETRY_MS;
+    return now - (record.endedAt ?? record.at) >= SLICE_FETCH_RETRY_MS;
 }
 
 /**

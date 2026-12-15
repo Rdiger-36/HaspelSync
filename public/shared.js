@@ -400,6 +400,15 @@ export const AMS_3H_LETTER = "E";
 export const AMS_3H_SLOTS = 9;
 
 /**
+ * The AMS 3P of a P3C: one unit with seven slots, reported as unit 33 (issue
+ * #297, and ha-bambulab, which names the module `n11a`). Its slots are `F1`
+ * to `F7`, bound to the unit id for the same reason as the AMS 3H.
+ */
+export const AMS_3P_UNIT_ID = 33;
+export const AMS_3P_LETTER = "F";
+export const AMS_3P_SLOTS = 7;
+
+/**
  * The Spoolman location written for a spool in a slot, and the template it is
  * built from.
  *
@@ -435,8 +444,9 @@ export function isSingleSlotLabel(amsId) {
 
 /**
  * Where a unit stands on the dashboard: the units with numbered slots by
- * letter (`A` to `D`, then `E` for the AMS 3H), then the AMS HT units by
- * letter, then the holders by number, then anything else by name.
+ * letter (`A` to `D`, then `E` for the AMS 3H and `F` for the AMS 3P), then
+ * the AMS HT units by letter, then the holders by number, then anything else
+ * by name.
  *
  * Sorted rather than taken in the order of the report: the printer lists its
  * units in its own order, which puts an AMS 3H, unit 32, wherever its bus

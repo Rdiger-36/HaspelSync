@@ -1,7 +1,7 @@
 import { materialFamily } from "../public/materials.js";
 // Imported rather than only re-exported: `convertAMSandSlot()` below reads them,
 // and a bare re-export does not bring a name into this module's scope.
-import { EXTERNAL_SPOOL_ID, EXTERNAL_SLOT, SECOND_EXTERNAL_SPOOL_ID, SECOND_EXTERNAL_SLOT, externalSlotLabel, isExternalSlot, AMS_3H_UNIT_ID, AMS_3H_LETTER, AMS_3H_SLOTS } from "../public/shared.js";
+import { EXTERNAL_SPOOL_ID, EXTERNAL_SLOT, SECOND_EXTERNAL_SPOOL_ID, SECOND_EXTERNAL_SLOT, externalSlotLabel, isExternalSlot, AMS_3H_UNIT_ID, AMS_3H_LETTER, AMS_3H_SLOTS, AMS_3P_UNIT_ID, AMS_3P_LETTER, AMS_3P_SLOTS } from "../public/shared.js";
 
 /** Resolves after the given number of milliseconds. */
 export function sleep(ms) {
@@ -57,8 +57,10 @@ export function formatInterval(ms) {
  * (issue #262). The letter is fixed to the unit id rather than to the order of
  * the units, because extra AMS units hang off the first tool of an H3C as units
  * 0 to 3 and keep `A` to `D`. A slot beyond the ninth is not a slot of that
- * unit and yields `Z`. 247 to 253 are the further holders of the H3C, one per
- * tool, see `externalSlotLabel()` in `public/shared.js`.
+ * unit and yields `Z`. The AMS 3P of a P3C is unit 33 with seven slots,
+ * giving `F1` to `F7` the same way (issue #297). 247 to 253 are the further
+ * holders of the H3C, one per tool, see `externalSlotLabel()` in
+ * `public/shared.js`.
  * Anything outside those ranges yields `Z`, which marks a unit this service
  * does not know how to address.
  *
@@ -88,6 +90,10 @@ export function convertAMSandSlot(amsID, slotID) {
     if (amsID === AMS_3H_UNIT_ID) {
         if (slot !== "" && slot > AMS_3H_SLOTS) return "Z";
         return AMS_3H_LETTER + slot;
+    }
+    if (amsID === AMS_3P_UNIT_ID) {
+        if (slot !== "" && slot > AMS_3P_SLOTS) return "Z";
+        return AMS_3P_LETTER + slot;
     }
     if (amsID >= 128 && amsID <= 135) return `HT-${letters[amsID - 128]}`;
     return externalSlotLabel(amsID) ?? "Z";
@@ -149,12 +155,12 @@ export function activeSlotFromReport(print, lastNozzle = 0, snowSeen = false) {
  *
  * Only a unit with numbered slots passes its slot on: an AMS HT and a holder
  * have one slot each and their label carries no number. The four slot units
- * keep the mask they always had, the AMS 3H gets its slot as it is, because a
- * mask to four would turn its ninth slot into its first.
+ * keep the mask they always had. The AMS 3H and AMS 3P get their slots as
+ * reported, because a mask to four would make distinct slots collide.
  */
 function snowSlotLabel(unit, slot) {
     if (unit <= 3) return convertAMSandSlot(unit, slot & 0x3);
-    if (unit === AMS_3H_UNIT_ID) {
+    if (unit === AMS_3H_UNIT_ID || unit === AMS_3P_UNIT_ID) {
         const label = convertAMSandSlot(unit, slot);
         return label === "Z" ? null : label;
     }
@@ -170,7 +176,7 @@ function snowSlotLabel(unit, slot) {
  * constant of its own. The label is the key an assignment is stored under, so
  * the two drifting apart orphans what is on disk.
  */
-export { EXTERNAL_SPOOL_ID, EXTERNAL_SLOT, SECOND_EXTERNAL_SPOOL_ID, SECOND_EXTERNAL_SLOT, externalSlotLabel, isExternalSlot, AMS_3H_UNIT_ID, AMS_3H_LETTER, AMS_3H_SLOTS };
+export { EXTERNAL_SPOOL_ID, EXTERNAL_SLOT, SECOND_EXTERNAL_SPOOL_ID, SECOND_EXTERNAL_SLOT, externalSlotLabel, isExternalSlot, AMS_3H_UNIT_ID, AMS_3H_LETTER, AMS_3H_SLOTS, AMS_3P_UNIT_ID, AMS_3P_LETTER, AMS_3P_SLOTS };
 
 /**
  * The colour set of an AMS slot as bare six digit lowercase hex, and the colour

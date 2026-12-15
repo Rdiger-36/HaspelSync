@@ -45,6 +45,19 @@ Ordered by how likely a user is to hit it.
   the first layer seen after the restart, so the slot that ran out carries the
   layers in between; that case is covered by `test/printstate.test.js` only.
 
+- [ ] **The P3C with its AMS 3P (issue #297, PR #299).** Built by the
+  reporter on their own P3C, not from a trace in this repository: the tests use
+  values derived from the H3C format and ha-bambulab issue 2422 (unit 33,
+  seven trays, module `n11a`). Seen on the printer: five tagged spools linked
+  to `F1` to `F5`, an untagged one assigned to `F6`, a finished print from
+  `F2` booked on its spool. Still open, asked for as a trace in PR #299:
+  - a report fixture in `test/fixtures/reports/`, as the H3C has
+  - whether `print.mapping` is reported, and if not, where Bambu Studio puts
+    the AMS 3P in its filament list (`orderedAmsSlots()` guesses after `E`)
+  - the external holder: which `vir_slot` id it reports under, never seen
+  - whether the AMS 3P dries; `modelCanDry()` does not know the model and
+    answers null, so a countdown in the report would still show
+  - how Bambu Studio names the seven slots
 - [ ] **The H3C with its AMS 3H (issue #262).** Read off one user's raw MQTT
   trace of 2026-11-16 (`test/fixtures/reports/h3c.json`) and ha-bambulab's
   H3C payload, not run against the printer. Settled by the trace: the AMS 3H

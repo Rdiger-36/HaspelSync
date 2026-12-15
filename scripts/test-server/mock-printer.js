@@ -127,11 +127,13 @@ function parsePublish(payload, flags) {
  *   separated list of them, one per unit in unit order. An HT is
  *   always `n3s`, nothing else sits at unit id 128 and up, and unit 32 is
  *   always the AMS 3H of an H3C, `n10a` with the unit id in its own `id`
- *   field, as ha-bambulab's H3C payload carries it
+ *   field, as ha-bambulab's H3C payload carries it. Unit 33 is the AMS 3P of
+ *   a P3C, `n11a` the same way; its hardware version is made up, no answer of
+ *   a P3C has been seen here yet (issue #297)
  */
 function versionAnswer(serial, units, family) {
-    const HARDWARE = { ams: "AMS08", ams_f1: "AMS_F102", n3f: "N3F01", n3s: "N3S01", n10a: "N10A05" };
-    const NAMES = { ams: "AMS (1)", ams_f1: "AMS Lite", n3f: "AMS 2 Pro", n3s: "AMS HT", n10a: "AMS 3H" };
+    const HARDWARE = { ams: "AMS08", ams_f1: "AMS_F102", n3f: "N3F01", n3s: "N3S01", n10a: "N10A05", n11a: "N11A01" };
+    const NAMES = { ams: "AMS (1)", ams_f1: "AMS Lite", n3f: "AMS 2 Pro", n3s: "AMS HT", n10a: "AMS 3H", n11a: "AMS 3P" };
     const modules = [
         { name: "ota", sw_ver: "01.10.00.00", hw_ver: "OTA", loader_ver: "00.00.00.00", sn: serial, product_name: "Mock printer", visible: true, flag: 0 },
     ];
@@ -140,10 +142,12 @@ function versionAnswer(serial, units, family) {
         const id = Number(unit.id);
         if (!Number.isInteger(id)) continue;
         const families = family.split(",");
-        const prefix = id >= 128 ? "n3s" : (id === 32 ? "n10a" : families[Math.min(id, families.length - 1)]);
+        const ownId = { 32: "n10a", 33: "n11a" }[id];
+        const prefix = id >= 128 ? "n3s" : (ownId ?? families[Math.min(id, families.length - 1)]);
         modules.push({
-            name: prefix === "n10a" ? prefix : `${prefix}/${id}`,
-            ...(prefix === "n10a" ? { id } : {}),
+            // The rack units carry their unit id as a field, not in the name
+            name: ownId ? prefix : `${prefix}/${id}`,
+            ...(ownId ? { id } : {}),
             sw_ver: "01.00.06.00",
             hw_ver: HARDWARE[prefix],
             loader_ver: "00.00.00.00",

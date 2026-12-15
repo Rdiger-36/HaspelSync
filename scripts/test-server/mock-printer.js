@@ -207,8 +207,10 @@ function topicMatches(filter, topic) {
  *   a report nobody here can produce, so nothing else is touched
  * @param {boolean} delta - leave the holder out, as a delta report does
  * @param {boolean} storage - what the scenario reports as `sdcard`
+ * @param {Set<string>} [emptied] - slot labels such as "A1" whose spool was
+ *   taken out, reported as empty slots. Only the scenario has them.
  */
-function buildReport(fixture, delta, storage) {
+function buildReport(fixture, delta, storage, emptied = new Set()) {
     if (fixture) {
         return JSON.stringify({ print: { ...fixture, sequence_id: String(Date.now()) } });
     }
@@ -229,7 +231,7 @@ function buildReport(fixture, delta, storage) {
             nozzle_temper: 24.4,
             bed_temper: 23.1,
             ams: {
-                ams: AMS_UNITS,
+                ams: emptied.size ? withEmptiedSlots(AMS_UNITS, emptied) : AMS_UNITS,
                 ams_exist_bits: "f",
                 tray_exist_bits: "ffff",
                 tray_is_bbl_bits: "ffff",
@@ -241,6 +243,30 @@ function buildReport(fixture, delta, storage) {
             },
         },
     });
+}
+
+/**
+ * The label a slot of a four slot unit carries on the dashboard, "A1" for the
+ * first slot of unit 0. The AMS HT units are left out: the scenario's ones
+ * hold nothing worth taking out.
+ */
+function slotLabel(unitId, trayId) {
+    const unit = Number(unitId);
+    if (!(unit >= 0 && unit < 26)) return null;
+    return `${String.fromCharCode(65 + unit)}${Number(trayId) + 1}`;
+}
+
+/**
+ * The scenario's units with the named slots reported empty, the way a printer
+ * reports a slot whose spool was pulled out: its id and state, nothing else.
+ */
+function withEmptiedSlots(units, emptied) {
+    return units.map(unit => ({
+        ...unit,
+        tray: unit.tray.map(tray => emptied.has(slotLabel(unit.id, tray.id))
+            ? { id: tray.id, state: 10 }
+            : tray),
+    }));
 }
 
 /**
@@ -295,6 +321,8 @@ export function startMockPrinter({ serial, port, interval, log, report = null, d
     const topic = `device/${serial}/report`;
     const units = report?.ams?.ams ?? AMS_UNITS;
     const clients = new Set();
+    // Slots whose spool was taken out through setSlotEmpty(), by label
+    const emptied = new Set();
     let reports = 0;
     let built = 0;
 
@@ -362,7 +390,7 @@ export function startMockPrinter({ serial, port, interval, log, report = null, d
             client.socket.write(publishPacket(topic, versionAnswer(serial, units, amsModel)));
             log(`answered get_version with ${units.length} AMS unit(s) as ${amsModel}`);
         } else if (parsed?.pushing?.command === "pushall") {
-            client.socket.write(publishPacket(topic, buildReport(report, false, storage)));
+            client.socket.write(publishPacket(topic, buildReport(report, false, storage, emptied)));
             log("answered pushall with a full report");
         }
     }
@@ -370,7 +398,7 @@ export function startMockPrinter({ serial, port, interval, log, report = null, d
     const timer = setInterval(() => {
         // Full, delta, full, delta: the first report a client sees is the one
         // it has to build the slots from, so the full one comes first.
-        const payload = buildReport(report, deltaReports && built % 2 === 1, storage);
+        const payload = buildReport(report, deltaReports && built % 2 === 1, storage, emptied);
         built++;
         let sent = 0;
 
@@ -390,6 +418,18 @@ export function startMockPrinter({ serial, port, interval, log, report = null, d
                 (deltaReports ? ", every second one a delta without the holder" : ""));
             resolve({
                 reports: () => reports,
+                /**
+                 * Takes the spool out of a scenario slot, or puts it back.
+                 * Answers false for a label the scenario has no slot for.
+                 */
+                setSlotEmpty: (label, empty) => {
+                    const known = AMS_UNITS.some(unit => unit.tray.some(tray => slotLabel(unit.id, tray.id) === label));
+                    if (!known || report) return false;
+                    if (empty) emptied.add(label);
+                    else emptied.delete(label);
+                    log(`slot ${label} ${empty ? "emptied" : "loaded again"}`);
+                    return true;
+                },
                 close: () => new Promise(done => {
                     clearInterval(timer);
                     for (const client of clients) client.socket.destroy();

@@ -156,6 +156,7 @@ What the dialogs read from Spoolman and the SpoolmanDB catalogue, and the spool 
 | `POST /api/spoolman/tags/migrate` | Give every spool linked through the extra field alone its native tag |
 | `POST /api/spoolman/tags/cleanup` | Clear the extra field on every spool that carries the same tag natively. Refused while the field is still written |
 | `GET /api/spoolman/lookups` | What the create spool dialog picks from: vendors, materials, locations, filaments |
+| `GET /api/spoolman/storage-locations` | The locations a spool can be stored at, without the slot locations this service writes |
 | `GET /api/spoolman/external/filaments` | Search the SpoolmanDB catalogue |
 | `POST /api/test/spoolman` | Test a Spoolman address |
 

@@ -207,6 +207,38 @@ export const getSpoolmanVendors = () => getJson("/api/v1/vendor", "vendors");
 /** Fetches the locations known to this Spoolman instance. */
 export const getSpoolmanLocations = () => getJson("/api/v1/location", "locations");
 
+/**
+ * The locations Spoolman keeps without a spool in them, from its settings.
+ *
+ * Two clients keep them in two places. The web client since the library and
+ * dashboard redesign holds a location as a card of the dashboard grouped by
+ * location, in `dashboard_groups.location`, where "" is the card of spools
+ * without one. The previous client kept them in `locations`, which the new
+ * one reads as its starting point only while it has no cards of its own, and
+ * never writes back. The same rule here: once the dashboard has its cards, a
+ * shelf removed from it must not come back from the old list. Each value
+ * arrives as a JSON encoded string, and a setting this Spoolman does not have
+ * reads as empty rather than as a failure.
+ *
+ * Read only: the dashboard layout is the client's own, and writing a location
+ * into it would move cards around on somebody's dashboard.
+ *
+ * @returns {Promise<string[]>}
+ */
+export async function getSpoolmanSavedLocations() {
+    const read = async key => {
+        try {
+            const response = await got(`${spoolmanUrl()}/api/v1/setting/${key}`);
+            return JSON.parse(JSON.parse(response.body)?.value ?? "null");
+        } catch {
+            return null;
+        }
+    };
+    const [groups, legacy] = await Promise.all([read("dashboard_groups"), read("locations")]);
+    const strings = list => (Array.isArray(list) ? list.filter(entry => typeof entry === "string" && entry) : []);
+    return Array.isArray(groups?.location) ? strings(groups.location) : strings(legacy);
+}
+
 /** Fetches the materials already in use in this Spoolman instance. */
 export const getSpoolmanMaterials = () => getJson("/api/v1/material", "materials");
 
@@ -373,6 +405,42 @@ async function createExtraField() {
         logSpoolmanFailure(SERVER, 'Extra Field "tag" creation', error);
         throw error;
     }
+}
+
+/**
+ * The key of the spool extra field that remembers where a spool is stored
+ * while it sits in an AMS slot, see `src/location.js`.
+ */
+export const STORAGE_LOCATION_FIELD = "storage_location";
+
+/**
+ * Makes sure the spool extra field for the storage location exists in Spoolman,
+ * and notes in `state.storageLocationField` whether it does.
+ *
+ * Only asked for while the slot is written as location, so a Spoolman whose
+ * user never switched that on does not get a field it has no use for. A
+ * failure is logged and holds nothing back: without the field an unloaded
+ * spool goes to the configured default location instead of its own.
+ *
+ * @returns {Promise<boolean>} whether the field is available
+ */
+export async function ensureStorageLocationField() {
+    try {
+        const response = await got(`${spoolmanUrl()}/api/v1/field/spool`);
+        const fields = JSON.parse(response.body);
+        if (!fields.some(field => field.key === STORAGE_LOCATION_FIELD)) {
+            await got.post(`${spoolmanUrl()}/api/v1/field/spool/${STORAGE_LOCATION_FIELD}`, {
+                json: { name: "Storage location", field_type: "text" },
+                responseType: "json",
+            });
+            console.log("Server", serverLogFilePath, `Extra Field "${STORAGE_LOCATION_FIELD}" created, it remembers where a spool goes when it is unloaded`);
+        }
+        state.storageLocationField = true;
+    } catch (error) {
+        logSpoolmanFailure(SERVER, `Extra Field "${STORAGE_LOCATION_FIELD}" check`, error);
+        state.storageLocationField = false;
+    }
+    return state.storageLocationField;
 }
 
 /** The first Spoolman release whose spools carry native tags. */
@@ -914,8 +982,11 @@ export async function setSpoolArchived(spoolId, archived) {
 }
 
 /** Sets a spool's location, or clears it when passed an empty string. */
-export async function patchSpoolLocation(spoolId, location) {
-    return got.patch(`${spoolmanUrl()}/api/v1/spool/${spoolId}`, { json: { location } });
+export async function patchSpoolLocation(spoolId, location, extra = null) {
+    // Spoolman replaces only the extra keys a PATCH names, so sending one here
+    // leaves the tag and every other field of the spool as it is.
+    const json = extra ? { location, extra } : { location };
+    return got.patch(`${spoolmanUrl()}/api/v1/spool/${spoolId}`, { json });
 }
 
 /**

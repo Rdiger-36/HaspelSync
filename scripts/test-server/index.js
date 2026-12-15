@@ -297,6 +297,13 @@ async function main() {
             `and access code ${PRINTER_CODE}`);
     }
 
+    // Taking a spool out and putting it back goes through the mock Spoolman,
+    // the one HTTP server here, see its /mock/slot route.
+    if (printer && store) {
+        store.slotControl = (label, empty) => printer.setSlotEmpty(label, empty);
+        console.log(`[printer] take a spool out with curl -X POST http://localhost:${options.spoolmanPort}/mock/slot/A1/unload, put it back with /load`);
+    }
+
     if (options.realPrinter) {
         console.log("[spoolman] every write below comes from the real printer, " +
             "and none of them reaches a Spoolman instance that matters");

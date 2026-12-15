@@ -329,7 +329,9 @@ export const SEED_FILAMENTS = [
  * multi colour spool used to be the entry with no colour next to it.
  */
 export const SEED_SPOOLS = [
-    { id: 1, filament_id: 1, initial_weight: 1000, used_weight: 220, extra: { tag: '"0417584A3ABE4274838571DB6AA6CABA"' } },
+    // Stored on a shelf before it went into A1, which is where it goes back
+    // to when it is taken out with the location setting on (issue #304).
+    { id: 1, filament_id: 1, initial_weight: 1000, used_weight: 220, location: "Shelf A", extra: { tag: '"0417584A3ABE4274838571DB6AA6CABA"' } },
     { id: 2, filament_id: 2, initial_weight: 1000, used_weight: 0, extra: {} },
     { id: 3, filament_id: 3, initial_weight: 1000, used_weight: 170, extra: { tag: '"2F7C4E8A19B34D60A7E5C381FB92046D"' } },
     { id: 4, filament_id: 4, initial_weight: 1000, used_weight: 640, extra: {} },

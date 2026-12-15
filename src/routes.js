@@ -27,7 +27,7 @@ import {
     mergeSpool,
     getSpoolmanSpools,
     getSpoolmanVendors,
-    getSpoolmanLocations,
+    ensureStorageLocationField,
     getSpoolmanMaterials,
     getSpoolmanExternalMaterials,
     getSpoolmanInternalFilaments,
@@ -54,7 +54,39 @@ import {
     reformatPrinterLocations,
     claimPrinterLocations,
     slotLocation,
+    currentUnloadedLocationConflict,
+    fetchStorageLocations,
 } from "./location.js";
+
+/**
+ * Why a settings update must not set its location for unloaded spools, or
+ * null when it may.
+ *
+ * Checked against the values the update leaves behind, so a new location
+ * format saved in the same request counts as well as a new default, and a
+ * format change alone can be refused for the default it would break. See
+ * `unloadedLocationConflict()`.
+ *
+ * @param {object} patch - the fields of the update
+ * @returns {string|null} the message to answer with
+ */
+function unloadedLocationRefusal(patch) {
+    if (!patch || typeof patch !== "object") return null;
+    if (!("UNLOADED_LOCATION" in patch) && !("LOCATION_FORMAT" in patch)) return null;
+
+    const pick = key => {
+        if (!(key in patch)) return settings[key];
+        const result = coerceSetting(key, patch[key]);
+        // An invalid value is refused by updateSettings() with its own message
+        return result.error ? settings[key] : result.value;
+    };
+
+    const location = pick("UNLOADED_LOCATION");
+    const printerName = currentUnloadedLocationConflict(location, pick("LOCATION_FORMAT"));
+    return printerName
+        ? `UNLOADED_LOCATION "${location}" reads as a slot location of printer ${printerName} and would be cleared again`
+        : null;
+}
 
 /**
  * Looks up a printer, answering with a 404 and returning null when there is
@@ -1151,13 +1183,23 @@ export function registerRoutes(app, printers) {
     // Everything the "new spool" dialog needs to populate its dropdowns, in one
     // round trip. A 3rd party spool tells us only its material and colour, so
     // the rest is picked from what Spoolman already knows.
+    app.get("/api/spoolman/storage-locations", async (req, res) => {
+        try {
+            res.json(await fetchStorageLocations());
+        } catch (err) {
+            res.status(502).json({ ok: false, error: err?.message || "Could not load the locations from Spoolman" });
+        }
+    });
+
     app.get("/api/spoolman/lookups", async (req, res) => {
         try {
             const [vendors, materials, externalMaterials, locations, filaments, catalogue] = await Promise.all([
                 getSpoolmanVendors(),
                 getSpoolmanMaterials(),
                 getSpoolmanExternalMaterials(),
-                getSpoolmanLocations(),
+                // The slot locations of the printers are no place to put a
+                // new spool down, the slot's own one is prefilled anyway.
+                fetchStorageLocations(),
                 getSpoolmanInternalFilaments(),
                 // The catalogue itself is far too large to send, but the names
                 // in it are what makes the manufacturer field suggest a brand
@@ -1350,6 +1392,9 @@ export function registerRoutes(app, printers) {
         const patch = wrapped ? req.body.values : req.body;
         const expectedRevision = wrapped ? req.body.revision : undefined;
 
+        const conflict = unloadedLocationRefusal(patch);
+        if (conflict) return res.status(400).json({ ok: false, error: conflict });
+
         let result;
         try {
             result = updateSettings(patch, expectedRevision);
@@ -1387,13 +1432,18 @@ export function registerRoutes(app, printers) {
         // the save does not depend on it.
         const locationSwitchedOn = result.changed.includes("SET_LOCATION") && settings.SET_LOCATION;
         if (locationSwitchedOn || result.changed.includes("LOCATION_FORMAT")) {
-            for (const printer of printers) {
-                const write = locationSwitchedOn
-                    ? claimPrinterLocations(printer)
-                    : reformatPrinterLocations(printer, previousLocationFormat);
-                write.catch(err =>
-                    console.error(printer.name, printer.logFilePath, "Could not write the locations:", err?.message));
-            }
+            // The storage location field first: the loaded spools claimed
+            // below are the ones whose shelf has to be remembered now.
+            const fieldReady = locationSwitchedOn ? ensureStorageLocationField() : Promise.resolve();
+            fieldReady.then(() => {
+                for (const printer of printers) {
+                    const write = locationSwitchedOn
+                        ? claimPrinterLocations(printer)
+                        : reformatPrinterLocations(printer, previousLocationFormat);
+                    write.catch(err =>
+                        console.error(printer.name, printer.logFilePath, "Could not write the locations:", err?.message));
+                }
+            });
         }
 
         const view = getSettingsView();

@@ -52,6 +52,8 @@ export const LOG_CATEGORIES = ["mqtt", "ams", "spoolman", "gcode", "print", "ser
  * everything an ordinary install never touches. `dialog` takes a field out of
  * the card's field grid entirely and hands it to the named dialog, for a group
  * of fields that belong together and that a printer can override.
+ * `description` is what the page shows under a field, one or two sentences;
+ * `details` holds the rest, shown behind an i next to it.
  */
 export const SETTINGS_SCHEMA = {
     SPOOLMAN_ENDPOINT: {
@@ -114,7 +116,8 @@ export const SETTINGS_SCHEMA = {
         default: false,
         group: "tracking",
         label: "Assign 3rd party spools automatically",
-        description: "Links a spool without an RFID tag to the one Spoolman spool of the same material and colour, when there is exactly one that carries no tag and sits in no other slot. With two or more the slot waits for a choice in the Web UI. Nothing is created in Spoolman.",
+        description: "Links a spool without an RFID tag to the one Spoolman spool of the same material and colour. Nothing is created in Spoolman.",
+        details: "Only a Spoolman spool that carries no tag and sits in no other slot counts. With two or more candidates the slot waits for a choice in the Web UI.",
     },
     KEEP_CLOUD_SLICE_INFO: {
         type: "boolean",
@@ -122,7 +125,8 @@ export const SETTINGS_SCHEMA = {
         group: "tracking",
         advanced: true,
         label: "Keep the slice info of a cloud print",
-        description: "Keeps what was read from a cloud print's sliced file in printers/printstate.json until the print ends, so a restart of the service more than an hour into the print still books it. The cloud link the file comes from is valid for an hour only. Switched off, only the link is kept, and such a restart books nothing.",
+        description: "Keeps the slice info of a cloud print until it ends, so a restart late in the print still books it.",
+        details: "The cloud link the sliced file comes from is valid for an hour only. The info is kept in printers/printstate.json. Switched off, only the link is kept, and a restart more than an hour into the print books nothing.",
     },
     SEARCH_OLDER_SLICED_FILES: {
         type: "enum",
@@ -131,7 +135,8 @@ export const SETTINGS_SCHEMA = {
         group: "tracking",
         advanced: true,
         label: "Search older files on the printer",
-        description: "When the sliced file of a print is neither under its name nor written at its start, also checks the older 3MF files on the USB stick or SD card. A reprint started on the printer's screen needs it after a restart of this service, and so does a print over the LAN that was already running when this service connected. Every file is read once and remembered in printers/slicedfiles.json, so later searches skip it. Auto stops after a minute and goes on from there on the next print, always searches to the end, off never searches. It runs once per print, on the last attempt, and never for a cloud print.",
+        description: "Also checks the older 3MF files on the USB stick or SD card when the sliced file of a print is not found otherwise.",
+        details: "Needed for a reprint started on the printer's screen after a restart of this service, and for a LAN print that was already running when the service connected. Every file is read once and remembered in printers/slicedfiles.json. Auto stops after a minute and goes on with the next print, always searches to the end, off never searches. It runs once per print, on the last attempt, and never for a cloud print.",
     },
     PRINT_RESET_MINUTES: {
         type: "integer",
@@ -140,7 +145,8 @@ export const SETTINGS_SCHEMA = {
         max: 240,
         group: "tracking",
         label: "Clear print result after",
-        description: "Minutes a finished print stays on the dashboard before the card returns to idle. Its summary stays reachable until the next print. 0 keeps the result until it is cleared by hand.",
+        description: "Minutes a finished print stays on the dashboard. 0 keeps it until it is cleared by hand.",
+        details: "Afterwards the card returns to idle. The summary of the print stays reachable until the next print.",
     },
     UPDATE_INTERVAL: {
         type: "integer",
@@ -158,13 +164,28 @@ export const SETTINGS_SCHEMA = {
         label: "Write slot as location",
         description: "Stores printer name and slot of the loaded spool as its location in Spoolman.",
     },
+    UNLOADED_LOCATION: {
+        type: "string",
+        default: null,
+        group: "sync",
+        label: "Location when unloaded",
+        description: "Where a spool without a storage location of its own goes in Spoolman when it leaves a slot. No location clears it.",
+        details: "A spool that had a location before it was loaded goes back there: it is kept in the spool's extra field \"Storage location\", which can be edited in Spoolman. A value that reads as a slot location of a printer, such as \"H3C - A1\", is refused, because it would be cleared again.",
+        // Read by the settings page, which offers what this route answers
+        // while the field is typed in. Typing a new location stays possible.
+        suggestions: "/api/spoolman/storage-locations",
+        // The first entry of the list, which empties the field. An empty
+        // field reads as nothing at all, so it shows this as well.
+        empty: "No location",
+    },
     LOCATION_FORMAT: {
         type: "string",
         default: DEFAULT_LOCATION_FORMAT,
         group: "sync",
         advanced: true,
         label: "Location format",
-        description: "Template of the location written while the slot is stored as location. {printer} is replaced by the printer name and is required, {unit} by the AMS unit, for example A or HT-A, {number} by the position in it, for example 3, and {slot} by the slot, for example A3. \"{printer} AMS {unit}\" gives the four spools of a unit one location, \"{printer}\" alone stores the printer name.",
+        description: "Template of the location written for a spool in a slot. {printer} is required.",
+        details: "{printer} becomes the printer name, {unit} the AMS unit, for example A or HT-A, {number} the position in it, for example 3, and {slot} the slot, for example A3. \"{printer} AMS {unit}\" gives the four spools of a unit one location, \"{printer}\" alone stores the printer name.",
     },
     ARCHIVE_EMPTY_SPOOLS: {
         type: "boolean",
@@ -196,7 +217,8 @@ export const SETTINGS_SCHEMA = {
         group: "sync",
         advanced: true,
         label: "Also write extra.tag",
-        description: "Keeps writing a spool's tag into the extra field \"tag\" next to the native Spoolman tag, for other tools and older versions that read only that field. Always written for a Spoolman older than 0.27.0, which has no native tags.",
+        description: "Also writes a spool's tag into the extra field \"tag\", for tools that read only that field.",
+        details: "Next to the native Spoolman tag. Always written for a Spoolman older than 0.27.0, which has no native tags.",
     },
     OFFLINE_CHECK_INTERVAL: {
         type: "integer",
@@ -215,7 +237,8 @@ export const SETTINGS_SCHEMA = {
         group: "printer",
         advanced: true,
         label: "Offline backoff limit",
-        description: "Longest wait between two reachability checks of a printer that stays unreachable. The wait doubles from the offline check interval up to this value. Set it to the check interval to keep the pace constant.",
+        description: "Longest wait between two reachability checks of a printer that stays unreachable.",
+        details: "The wait doubles from the offline check interval up to this value. Set it to the check interval to keep the pace constant.",
     },
     MAX_RETRIES: {
         type: "integer",
@@ -236,7 +259,8 @@ export const SETTINGS_SCHEMA = {
         // from the schema instead of holding a second copy of the ladder.
         dialog: "logDetail",
         label: "Log level",
-        description: "How much every log file carries. Errors writes failures only, normal adds the ordinary progress lines, debug adds the internal steps, and trace adds the full Spoolman and AMS payloads behind them.",
+        description: "How much every log file carries.",
+        details: "Errors writes failures only, normal adds the ordinary progress lines, debug adds the internal steps, and trace adds the full Spoolman and AMS payloads behind them.",
     },
     LOG_CATEGORIES: {
         type: "set",
@@ -253,7 +277,8 @@ export const SETTINGS_SCHEMA = {
         group: "logging",
         dialog: "logDetail",
         label: "Capture raw MQTT messages",
-        description: "Writes every report a printer sends into its own trace file, unparsed and one line per message. For analysing a problem afterwards against the data the printer really sent. It stays on until it is switched off.",
+        description: "Writes every raw report of a printer into a trace file of its own, until it is switched off.",
+        details: "One line per message, unparsed. For analysing a problem afterwards against the data the printer really sent.",
     },
     MQTT_TRACE_MAX_SIZE_MB: {
         type: "integer",
@@ -266,7 +291,8 @@ export const SETTINGS_SCHEMA = {
         // 50 rather than 10: measured on a P2S the capture runs at about 21 MB
         // an hour, so the original default held 85 minutes across all its files
         // and a fault that only shows up now and then was never in it.
-        description: "Size a trace file may reach before it is rotated. This is what decides how far back a trace reaches: measured on a P2S it runs at around 22 MB an hour, idle and through a print alike, so this size plus the kept files is roughly that many hours of history.",
+        description: "Size a trace file may reach before it is rotated. Together with the kept files it decides how far back a trace reaches.",
+        details: "Measured on a P2S a trace grows by around 22 MB an hour, idle and through a print alike, so every 22 MB of current and kept files is roughly an hour of history.",
     },
     MQTT_TRACE_KEEP: {
         type: "integer",
@@ -310,14 +336,16 @@ export const SETTINGS_SCHEMA = {
         default: null,
         group: "network",
         label: "Web UI password",
-        description: "Ask for this password before anything in the Web UI is shown. Leave it empty to keep the Web UI open to everyone on the network, which is how it behaved before. It is stored as a scrypt hash and never sent back to the browser.",
+        description: "Asks for this password before the Web UI shows anything. Empty keeps it open to everyone on the network.",
+        details: "It is stored as a scrypt hash and never sent back to the browser.",
     },
     ALLOWED_HOSTS: {
         type: "string",
         default: null,
         group: "network",
         label: "Allowed host names",
-        description: "Host names this service may be addressed under, comma separated, for example ams.example.com. IP addresses, localhost and .local names are always accepted, so most installations leave this empty. Set it when the Web UI is reached under a real domain name or through a reverse proxy, otherwise those requests are answered with 403.",
+        description: "Extra host names the Web UI may be reached under, comma separated. Most installations leave this empty.",
+        details: "IP addresses, localhost and .local names are always accepted. Set it when the Web UI is reached under a real domain name or through a reverse proxy, for example ams.example.com, otherwise those requests are answered with 403.",
     },
 };
 
@@ -796,6 +824,10 @@ export function getSettingsView() {
             group: field.group,
             label: field.label,
             description: field.description,
+            // The rest of the description, behind an i on the page
+            details: field.details ?? null,
+            // What an empty value means, for a field with suggestions
+            empty: field.empty ?? null,
             options: field.options ?? null,
             // Lets the page offer a way back to the documented value
             default: field.default ?? null,
@@ -808,6 +840,9 @@ export function getSettingsView() {
             header: !!field.header,
             // Rendered by the named dialog rather than by the card at all
             dialog: field.dialog ?? null,
+            // A route answering a list of strings the field offers while it is
+            // typed in, without restricting it to them
+            suggestions: field.suggestions ?? null,
         })),
         spoolmanUrl: spoolmanUrl(),
         // Set while a stored value waits for the next start, so the page can

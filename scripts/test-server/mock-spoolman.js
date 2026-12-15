@@ -59,6 +59,14 @@ export function createMockSpoolman(log) {
         filaments: SEED_FILAMENTS.map(f => ({ ...f, vendor: { id: 1, name: "Bambu Lab" } })),
         spools: SEED_SPOOLS.map(s => ({ ...s, registered: new Date().toISOString() })),
         extraFields: [{ name: "tag", key: "tag", field_type: "text", entity_type: "spool" }],
+        // Locations holding no spool yet: cards of the dashboard of the
+        // current web client, and one left in the previous client's setting,
+        // which is not offered while the dashboard has cards of its own
+        dashboardGroups: { location: ["", "Shelf A", "Shelf B", "Dry box"] },
+        locations: ["Old shelf"],
+        // Set by the entry point once the mock printer runs: takes a spool out
+        // of a slot or puts it back, see the /mock/slot route below
+        slotControl: null,
         // Everything the service wrote, so a run can be judged without reading
         // the service log next to it.
         writes: [],
@@ -76,6 +84,17 @@ export function createMockSpoolman(log) {
             log(`${req.method} ${req.path} ${JSON.stringify(req.body)}`);
         }
         next();
+    });
+
+    // Not Spoolman's: the one HTTP server of the test setup is the handiest
+    // place to take a spool out of the mock printer, which a timer publishing
+    // the same report forever cannot do on its own.
+    app.post("/mock/slot/:label/:action", (req, res) => {
+        const { label, action } = req.params;
+        if (action !== "unload" && action !== "load") return res.status(404).json({ error: "unload or load" });
+        if (!store.slotControl) return res.status(404).json({ error: "no mock printer runs" });
+        const done = store.slotControl(label.toUpperCase(), action === "unload");
+        res.status(done ? 200 : 404).json(done ? { ok: true } : { error: `no scenario slot ${label}` });
     });
 
     app.get("/api/v1/health", (_req, res) => res.json({ status: "healthy" }));
@@ -102,6 +121,18 @@ export function createMockSpoolman(log) {
 
     app.get("/api/v1/material", (_req, res) => res.json([...new Set(store.filaments.map(f => f.material))]));
     app.get("/api/v1/location", (_req, res) => res.json([...new Set(store.spools.map(s => s.location).filter(Boolean))]));
+    // The settings the empty locations live in, each value a JSON encoded
+    // string like every setting value Spoolman answers
+    app.get("/api/v1/setting/dashboard_groups", (_req, res) => res.json({
+        value: JSON.stringify(store.dashboardGroups),
+        is_set: true,
+        type: "object",
+    }));
+    app.get("/api/v1/setting/locations", (_req, res) => res.json({
+        value: JSON.stringify(store.locations),
+        is_set: true,
+        type: "array",
+    }));
 
     app.get("/api/v1/filament", (_req, res) => res.json(store.filaments));
     app.post("/api/v1/filament", (req, res) => {

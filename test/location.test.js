@@ -1,6 +1,18 @@
 import test, { after, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// location.js reads the printer list, and printers.js loads printers.json the
+// moment it is imported. Pointed at a throwaway directory first, so the test
+// never reads or seeds the one of a real installation.
+const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ams-location-"));
+process.env.DATA_DIR = path.join(dataRoot, "printers");
+process.env.LOG_DIR = path.join(dataRoot, "logs");
+fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
+fs.mkdirSync(process.env.LOG_DIR, { recursive: true });
 
 // A throwaway Spoolman: every PATCH is recorded and answered, so the tests can
 // assert what was written rather than only what the helpers returned.
@@ -22,8 +34,13 @@ const server = http.createServer((req, res) => {
         const payload = JSON.parse(body || "{}");
         patches.push({ id, payload });
 
+        // Spoolman replaces only the extra keys a PATCH names
         const spool = spools.get(id);
-        if (spool) Object.assign(spool, payload);
+        if (spool) {
+            const { extra, ...rest } = payload;
+            Object.assign(spool, rest);
+            if (extra) spool.extra = { ...spool.extra, ...extra };
+        }
 
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(spool ?? { id, ...payload }));
@@ -36,9 +53,18 @@ const { settings } = await import("../src/settings.js");
 settings.SPOOLMAN_ENDPOINT = `http://127.0.0.1:${server.address().port}`;
 settings.SET_LOCATION = true;
 
+const { state } = await import("../src/state.js");
+const { printers } = await import("../src/printers.js");
+
 const {
     slotLocation,
     ownsLocation,
+    ownedByAnyPrinter,
+    rememberedStorageLocation,
+    storageLocationToRemember,
+    releaseTarget,
+    unloadedLocationConflict,
+    storageLocationChoices,
     claimSlotLocation,
     releaseSlotLocation,
     createLocationSync,
@@ -51,8 +77,8 @@ const {
 const printer = { id: "01P00A000000011", name: "Test Printer", logFilePath: null };
 
 /** Registers a spool with the fake Spoolman and returns the record. */
-function seed(id, location = null) {
-    const spool = { id, location, filament: { name: `spool ${id}` } };
+function seed(id, location = null, extra = {}) {
+    const spool = { id, location, extra, filament: { name: `spool ${id}` } };
     spools.set(id, spool);
     // A copy, so a test can hand the helpers a record that is stale in exactly
     // the way the cached `printer.spoolData` is.
@@ -66,9 +92,15 @@ beforeEach(() => {
     settings.LOCATION_FORMAT = "{printer} - {slot}";
     printer.name = "Test Printer";
     printer.spoolData = [];
+    settings.UNLOADED_LOCATION = null;
+    state.storageLocationField = null;
+    // The list location.js checks every printer's slot locations against
+    printers.length = 0;
+    printers.push(printer);
 });
 
 after(() => new Promise(resolve => server.close(resolve)));
+after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
 
 // ---------------------------------------------------------------------------
 // The location string and who it belongs to
@@ -434,4 +466,199 @@ test("claiming every slot writes nothing while the setting is off", async () => 
     await claimPrinterLocations(printer);
 
     assert.deepEqual(patches, []);
+});
+
+// ---------------------------------------------------------------------------
+// Where an unloaded spool goes (issue #304)
+// ---------------------------------------------------------------------------
+
+test("the storage location is read from the extra field, JSON encoded or typed by hand", () => {
+    assert.equal(rememberedStorageLocation({ extra: { storage_location: '"Shelf A"' } }), "Shelf A");
+    // Spoolman's own form stores what was typed, and a person may type it bare
+    assert.equal(rememberedStorageLocation({ extra: { storage_location: "Shelf B" } }), "Shelf B");
+    assert.equal(rememberedStorageLocation({ extra: { storage_location: '""' } }), null);
+    assert.equal(rememberedStorageLocation({ extra: {} }), null);
+    assert.equal(rememberedStorageLocation(null), null);
+});
+
+test("a location the user gave the spool is remembered when it is loaded", () => {
+    assert.equal(storageLocationToRemember({ location: "Shelf A", extra: {} }), "Shelf A");
+});
+
+test("a slot location of any printer is never remembered", () => {
+    // Moved straight from the P1S into the X1C: "P1S - A2" is no shelf
+    assert.equal(storageLocationToRemember({ location: "P1S - A2", extra: {} }), null);
+    assert.equal(storageLocationToRemember({ location: "X1C - A1", extra: {} }), null);
+});
+
+test("an empty location keeps what is remembered", () => {
+    assert.equal(storageLocationToRemember({ location: "", extra: { storage_location: '"Shelf A"' } }), null);
+    assert.equal(storageLocationToRemember({ location: null, extra: {} }), null);
+});
+
+test("the default for unloaded spools is not remembered as a spool's own place", () => {
+    settings.UNLOADED_LOCATION = "Inbox";
+    assert.equal(storageLocationToRemember({ location: "Inbox", extra: {} }), null);
+});
+
+test("a location already remembered is not written again", () => {
+    assert.equal(storageLocationToRemember({ location: "Shelf A", extra: { storage_location: '"Shelf A"' } }), null);
+    assert.equal(storageLocationToRemember({ location: "Shelf B", extra: { storage_location: '"Shelf A"' } }), "Shelf B");
+});
+
+test("a released spool goes to its storage location first, then to the default, then nowhere", () => {
+    settings.UNLOADED_LOCATION = "Inbox";
+    assert.deepEqual(releaseTarget({ extra: { storage_location: '"Shelf A"' } }, ["X1C"]),
+        { location: "Shelf A", source: "storage", collision: null });
+    assert.deepEqual(releaseTarget({ extra: {} }, ["X1C"]),
+        { location: "Inbox", source: "default", collision: null });
+    settings.UNLOADED_LOCATION = null;
+    assert.deepEqual(releaseTarget({ extra: {} }, ["X1C"]),
+        { location: "", source: "none", collision: null });
+});
+
+test("a target that reads as a slot location is skipped and named", () => {
+    settings.UNLOADED_LOCATION = "X1C - A9";
+    assert.deepEqual(releaseTarget({ extra: {} }, ["X1C"]),
+        { location: "", source: "none", collision: "X1C - A9" });
+    settings.UNLOADED_LOCATION = "Inbox";
+    assert.deepEqual(releaseTarget({ extra: { storage_location: '"X1C - B2"' } }, ["X1C"]),
+        { location: "Inbox", source: "default", collision: "X1C - B2" });
+});
+
+test("a default that reads as a slot location names the printer it collides with", () => {
+    assert.equal(unloadedLocationConflict("H3C - E1", "{printer} - {slot}", ["P1S", "H3C"]), "H3C");
+    assert.equal(unloadedLocationConflict("H3C", "{printer}", ["H3C"]), "H3C");
+    assert.equal(unloadedLocationConflict("H3C", "{printer} - {slot}", ["H3C"]), null);
+    assert.equal(unloadedLocationConflict("Shelf A", "{printer} - {slot}", ["H3C"]), null);
+    assert.equal(unloadedLocationConflict(null, "{printer}", ["H3C"]), null);
+    // The old default template stays ours whatever the setting says
+    assert.equal(unloadedLocationConflict("H3C - HT-A", "{printer}", ["H3C"]), "H3C");
+});
+
+test("a shelf named after the printer is not a slot location", () => {
+    // Any word used to pass for a slot, so "H3C - Shelf" was refused as the
+    // default and cleared when its spool left a slot (issue #304)
+    assert.equal(unloadedLocationConflict("H3C - Shelf", "{printer} - {slot}", ["H3C"]), null);
+    assert.equal(unloadedLocationConflict("H3C - Shelf 2", "{printer} - {slot}", ["H3C"]), null);
+    assert.equal(ownsLocation("H3C - Shelf", "H3C"), false);
+    assert.equal(storageLocationToRemember({ location: "H3C - Shelf", extra: {} }), "H3C - Shelf");
+});
+
+test("only real slot labels fill the slot and the unit", () => {
+    for (const slot of ["A1", "D4", "E9", "Z", "HT-A", "HT-H", "External", "External-9"]) {
+        assert.equal(ownsLocation(`X1C - ${slot}`, "X1C"), true, slot);
+    }
+    for (const word of ["a1", "Shelf", "HT-Z", "External-1", "External-10", "A123"]) {
+        assert.equal(ownsLocation(`X1C - ${word}`, "X1C"), false, word);
+    }
+    settings.LOCATION_FORMAT = "{printer} AMS {unit}";
+    assert.equal(ownsLocation("X1C AMS B", "X1C"), true);
+    assert.equal(ownsLocation("X1C AMS External-2", "X1C"), true);
+    assert.equal(ownsLocation("X1C AMS Box", "X1C"), false);
+});
+
+test("a spool on a shelf named after the printer keeps it when it leaves a slot", async () => {
+    const spool = seed(1, "Test Printer - Shelf");
+
+    await releaseSlotLocation(printer, spool);
+
+    assert.deepEqual(patches, []);
+});
+
+test("a location of another printer is anybody's slot location", () => {
+    assert.equal(ownedByAnyPrinter("P1S - A2", ["X1C", "P1S"]), true);
+    assert.equal(ownedByAnyPrinter("Shelf A", ["X1C", "P1S"]), false);
+});
+
+test("the storage locations merge both sources and leave the slot locations out", () => {
+    assert.deepEqual(
+        storageLocationChoices(["Shelf B", "X1C - A1", "", null], ["Dry box", "Shelf B", " Shelf A "]),
+        ["Dry box", "Shelf A", "Shelf B"],
+    );
+    assert.deepEqual(storageLocationChoices(undefined, undefined), []);
+});
+
+test("loading a spool from its shelf remembers the shelf in the same write", async () => {
+    state.storageLocationField = true;
+    const spool = seed(1, "Shelf A");
+
+    await claimSlotLocation(printer, "A1", spool);
+
+    assert.deepEqual(patches, [{
+        id: 1,
+        payload: { location: "Test Printer - A1", extra: { storage_location: '"Shelf A"' } },
+    }]);
+    assert.equal(spool.extra.storage_location, '"Shelf A"');
+});
+
+test("without the extra field in Spoolman the shelf is not sent", async () => {
+    // Spoolman refuses a PATCH naming an unknown extra field as a whole, and
+    // the slot location would be lost with it
+    state.storageLocationField = false;
+    const spool = seed(1, "Shelf A");
+
+    await claimSlotLocation(printer, "A1", spool);
+
+    assert.deepEqual(patches, [{ id: 1, payload: { location: "Test Printer - A1" } }]);
+});
+
+test("unloading puts the spool back on its shelf", async () => {
+    settings.UNLOADED_LOCATION = "Inbox";
+    const spool = seed(1, "Test Printer - A1", { storage_location: '"Shelf A"' });
+
+    await releaseSlotLocation(printer, spool);
+
+    assert.deepEqual(patches, [{ id: 1, payload: { location: "Shelf A" } }]);
+    assert.equal(spool.location, "Shelf A");
+});
+
+test("unloading a spool without a shelf uses the default", async () => {
+    settings.UNLOADED_LOCATION = "Inbox";
+    const spool = seed(1, "Test Printer - A1");
+
+    await releaseSlotLocation(printer, spool);
+
+    assert.deepEqual(patches, [{ id: 1, payload: { location: "Inbox" } }]);
+});
+
+test("a whole round trip ends where it started", async () => {
+    state.storageLocationField = true;
+    const loaded = seed(1, "Shelf A");
+    printer.spoolData = [];
+
+    const loadSync = createLocationSync(printer);
+    loadSync.claim("A1", loaded);
+    await loadSync.flush();
+
+    const unloadSync = createLocationSync(printer);
+    unloadSync.release(spools.get(1));
+    await unloadSync.flush();
+
+    assert.equal(spools.get(1).location, "Shelf A");
+    assert.equal(patches.length, 2);
+});
+
+test("a spool moved between two printers keeps its first shelf", async () => {
+    state.storageLocationField = true;
+    printers.push({ id: "other", name: "P1S" });
+    const spool = seed(1, "P1S - A2", { storage_location: '"Shelf A"' });
+
+    await claimSlotLocation(printer, "A1", spool);
+
+    assert.deepEqual(patches, [{ id: 1, payload: { location: "Test Printer - A1" } }]);
+});
+
+test("slot locations of a printer this service does not know are no storage place", () => {
+    // A Spoolman shared with a second installation carries its printer's slots
+    assert.deepEqual(
+        storageLocationChoices(["Bambu Lab P2S - A1", "Bambu Lab P2S - External", "P2S - HT-A", "Office - Shelf"], ["Bambu Lab P2S - B3"]),
+        ["Office - Shelf"],
+    );
+    assert.equal(storageLocationToRemember({ location: "Bambu Lab P2S - B2", extra: {} }), null);
+    assert.equal(storageLocationToRemember({ location: "Office - Shelf", extra: {} }), "Office - Shelf");
+    // Remembered before the rule: not written back, the default takes over
+    settings.UNLOADED_LOCATION = "Dry box";
+    assert.deepEqual(releaseTarget({ extra: { storage_location: '"Bambu Lab P2S - A1"' } }, ["X1C"]),
+        { location: "Dry box", source: "default", collision: "Bambu Lab P2S - A1" });
 });

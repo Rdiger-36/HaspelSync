@@ -84,6 +84,7 @@ export const envSeed = {
     WRITE_EXTRA_TAG: process.env.WRITE_EXTRA_TAG,
     SET_LOCATION: process.env.SET_LOCATION,
     LOCATION_FORMAT: process.env.LOCATION_FORMAT,
+    UNLOADED_LOCATION: process.env.UNLOADED_LOCATION,
     ARCHIVE_EMPTY_SPOOLS: process.env.ARCHIVE_EMPTY_SPOOLS,
     EMPTY_SPOOL_THRESHOLD: process.env.EMPTY_SPOOL_THRESHOLD,
     // DEBUG was the switch before the level ladder existed. It still seeds an

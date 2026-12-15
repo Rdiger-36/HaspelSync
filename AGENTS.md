@@ -195,7 +195,9 @@ Not punctuation, and therefore allowed:
   covers what no unit test and no ordinary spool collection reaches. `--no-service`
   runs only the two mocks, for pointing a container at them. `--delta-reports`
   leaves the external holder out of every second report, the way a P1S sends
-  delta reports (issue #131). Stop it before
+  delta reports (issue #131). `curl -X POST
+  http://localhost:7912/mock/slot/A1/unload` takes the spool out of a scenario
+  slot and `/load` puts it back, which is how a release is seen. Stop it before
   running `npm test`: the suite expects nothing on 8883, and a broker answering
   there leaves the connection tests waiting for a report.
 - Against real hardware: `--real-printer <ip> <code> <serial>` replaces the mock

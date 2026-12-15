@@ -447,7 +447,9 @@ const schemas = {
         type: t.string(null, { enum: [...new Set(Object.values(SETTINGS_SCHEMA).map(field => field.type))] }),
         group: t.string("The card of the settings page the field belongs to."),
         label: t.string(),
-        description: t.string(),
+        description: t.string("One or two sentences, shown under the field."),
+        details: t.nullable(t.string("The rest of the description, where there is more to say.")),
+        empty: t.nullable(t.string("What an empty value means, offered as the first suggestion of a field that has them.")),
         options: t.nullable(t.array(t.string(), "The values an `enum` field takes, or a `set` field picks from. Null for every other type.")),
         default: t.nullable({}),
         min: t.nullable(t.number()),
@@ -456,6 +458,7 @@ const schemas = {
         advanced: t.boolean(),
         header: t.boolean(),
         dialog: t.nullable(t.string()),
+        suggestions: t.nullable(t.string("A route answering an array of strings the field offers while it is typed in. Other values are accepted as well.")),
     }),
 
     SettingsView: t.object({
@@ -1151,6 +1154,16 @@ export function buildOpenApiDocument() {
                 filaments: t.array(t.object({}, { additional: true }), "Spoolman's filaments."),
                 externalVendors: t.array(t.string(), "The manufacturers of the catalogue."),
             })),
+            502: failure("Spoolman could not be reached"),
+        },
+    });
+
+    op("get", "/api/spoolman/storage-locations", {
+        tags: ["Spoolman"],
+        summary: "The locations a spool can be stored at",
+        description: "The locations Spoolman's spools carry, merged with the empty ones it keeps in its settings, the location cards of its dashboard and the shelves of its previous client, sorted. The slot locations this service writes are left out. What the location for unloaded spools on the settings page offers.",
+        responses: {
+            200: json("The locations", t.array(t.string())),
             502: failure("Spoolman could not be reached"),
         },
     });

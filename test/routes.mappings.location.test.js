@@ -20,6 +20,21 @@ const spoolman = http.createServer((req, res) => {
         return res.end(JSON.stringify([...spools.values()]));
     }
 
+    if (req.method === "GET" && path === "/api/v1/location") {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify([...new Set([...spools.values()].map(spool => spool.location).filter(Boolean))]));
+    }
+
+    if (req.method === "GET" && path === "/api/v1/setting/dashboard_groups") {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ value: JSON.stringify({ location: ["", "Shelf C"], material: ["PLA"] }), is_set: true, type: "object" }));
+    }
+
+    if (req.method === "GET" && path === "/api/v1/setting/locations") {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ value: JSON.stringify(["Dry box"]), is_set: true, type: "array" }));
+    }
+
     const id = Number(path.split("/").pop());
 
     if (req.method === "GET") {
@@ -167,4 +182,55 @@ test("a rejected assignment writes no location", async () => {
 
     assert.equal(status, 404);
     assert.deepEqual(patches, []);
+});
+
+// ---------------------------------------------------------------------------
+// The location for unloaded spools (issue #304)
+// ---------------------------------------------------------------------------
+
+test("a default location that reads as a slot location is refused", async () => {
+    const { status, body } = await call(`${app.url}/api/settings`, "PUT", { UNLOADED_LOCATION: "Test Printer - B3" });
+
+    assert.equal(status, 400);
+    assert.match(body.error, /Test Printer/);
+});
+
+test("a format that would turn the default into a slot location is refused", async () => {
+    const saved = await call(`${app.url}/api/settings`, "PUT", { UNLOADED_LOCATION: "Test Printer" });
+    assert.equal(saved.status, 200);
+
+    const refused = await call(`${app.url}/api/settings`, "PUT", { LOCATION_FORMAT: "{printer}" });
+    assert.equal(refused.status, 400);
+
+    await call(`${app.url}/api/settings`, "PUT", { UNLOADED_LOCATION: "" });
+});
+
+test("a default named after the printer but not after a slot is stored", async () => {
+    const { status } = await call(`${app.url}/api/settings`, "PUT", { UNLOADED_LOCATION: "Test Printer - Shelf" });
+
+    assert.equal(status, 200);
+    await call(`${app.url}/api/settings`, "PUT", { UNLOADED_LOCATION: "" });
+});
+
+test("a plain default location is stored", async () => {
+    const { status, body } = await call(`${app.url}/api/settings`, "PUT", { UNLOADED_LOCATION: "Shelf A" });
+
+    assert.equal(status, 200);
+    assert.equal(body.values.UNLOADED_LOCATION, "Shelf A");
+    assert.equal(body.fields.find(field => field.key === "UNLOADED_LOCATION").suggestions, "/api/spoolman/storage-locations");
+
+    await call(`${app.url}/api/settings`, "PUT", { UNLOADED_LOCATION: "" });
+});
+
+test("the storage locations leave the slot locations out", async () => {
+    seed(1, "Test Printer - A1");
+    seed(2, "Shelf B");
+
+    const { status, body } = await call(`${app.url}/api/spoolman/storage-locations`);
+
+    assert.equal(status, 200);
+    // Shelf C is an empty card on the dashboard of the current web client. Dry
+    // box, left in the previous client's setting, is not offered once the
+    // dashboard has cards of its own: that is the client's rule as well
+    assert.deepEqual(body, ["Shelf B", "Shelf C"]);
 });

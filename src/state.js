@@ -44,4 +44,9 @@ export const state = {
     // the bootstrap, a check on the settings page or a migration run. null
     // means nobody looked yet. It feeds the dashboard notice, see tagnotice.js.
     tagMigrationPending: null,
+    // Whether the spool extra field that remembers a spool's storage location
+    // exists in the connected Spoolman, see ensureStorageLocationField(). null
+    // means "not asked yet" and is treated as "no": writing an extra field
+    // Spoolman does not know is refused, location and all.
+    storageLocationField: null,
 };

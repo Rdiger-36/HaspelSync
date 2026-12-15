@@ -525,14 +525,31 @@ export function slotLocation(format, printerName, slot) {
 }
 
 /**
+ * What a slot label can be, as a regular expression without anchors: `A1` to
+ * `D4` and `E1` to `E9` of a unit with numbered slots, `Z` for a unit this
+ * service cannot address, `HT-A` to `HT-H` and `External` to `External-9`.
+ * Two digits leave room for a unit with more than nine slots.
+ */
+export const SLOT_LABEL_PATTERN = "(?:[A-Z]\\d{1,2}|Z|HT-[A-H]|External(?:-[2-9])?)";
+
+/** What `slotUnit()` makes of such a label: the letter, or the label itself. */
+export const UNIT_LABEL_PATTERN = "(?:[A-Z]|HT-[A-H]|External(?:-[2-9])?)";
+
+/**
  * Whether `location` could have been built from `format` for this printer.
  *
  * The slot, the unit and the number are wildcards, so a spool moved from A1
  * to A2 still carries a location that is ours until the new slot is written.
- * They only match what a slot label consists of (letters, digits and the
- * hyphen of `HT-A` and `External-2`), never a space, so `X 2 A1` is not a location of printer `X`
- * under `{printer} {slot}`, and a name that merely starts like this printer's
- * does not match either: the whole string has to fit.
+ * They only match the labels `convertAMSandSlot()` hands out, see
+ * `SLOT_LABEL_PATTERN` and `UNIT_LABEL_PATTERN`, never a space, so `X 2 A1` is
+ * not a location of printer `X` under `{printer} {slot}`, and a name that
+ * merely starts like this printer's does not match either: the whole string
+ * has to fit.
+ *
+ * Any word used to count as a slot, which made a shelf named "H3C - Shelf"
+ * one of this service's locations under the default template: it was cleared
+ * when its spool left a slot, and it could not be the location for unloaded
+ * spools (issue #304).
  *
  * @param {string|null|undefined} location - the spool's current location
  * @param {string|null} format - the template it would have been written with
@@ -541,17 +558,51 @@ export function slotLocation(format, printerName, slot) {
  */
 export function matchesLocationFormat(location, format, printerName) {
     if (!location || !printerName) return false;
-    const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return locationFormatPattern(format, escapePattern(printerName)).test(location);
+}
+
+/**
+ * Whether `location` reads as a slot location under `format` of any printer
+ * at all, whatever its name.
+ *
+ * Spoolman can be shared by more than one installation, or still carry the
+ * slot locations of a printer that was renamed or removed. Those are no place
+ * to keep a spool either, and this service cannot know their printer names.
+ * The slot part still has to be a real slot label, so "Office - Shelf" is a
+ * place and "Office - A1" is not, under the default template.
+ *
+ * @param {string|null|undefined} location
+ * @param {string|null} format - the template to test
+ * @returns {boolean}
+ */
+export function readsAsSlotLocation(location, format) {
+    if (!location) return false;
+    return locationFormatPattern(format, ".+").test(location);
+}
+
+/** Escapes text for use inside a regular expression. */
+function escapePattern(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * The template as a regular expression over the whole location, the printer
+ * name given as a pattern of its own. See `matchesLocationFormat()` for what
+ * the other placeholders accept.
+ */
+function locationFormatPattern(format, printerPattern) {
+    const escape = escapePattern;
     const pattern = effectiveLocationFormat(format)
         .split(/(\{printer\}|\{unit\}|\{slot\}|\{number\})/)
         .map(part => {
-            if (part === "{printer}") return escape(printerName);
-            if (part === "{unit}" || part === "{slot}") return "[A-Za-z0-9-]+";
+            if (part === "{printer}") return printerPattern;
+            if (part === "{slot}") return SLOT_LABEL_PATTERN;
+            if (part === "{unit}") return UNIT_LABEL_PATTERN;
             if (part === "{number}") return "\\d+";
             return escape(part);
         })
         .join("");
-    return new RegExp(`^${pattern}$`).test(location);
+    return new RegExp(`^${pattern}$`);
 }
 
 /**

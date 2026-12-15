@@ -2228,6 +2228,76 @@ a.menu-foot-update:hover { text-decoration: underline; }
   min-width: 0;
 }
 
+/* A text field with a list of suggestions, see wireCombo() in settings.js */
+.set-combo {
+  position: relative;
+  display: flex;
+}
+
+.set-combo input[type="text"] {
+  flex: 1;
+  padding-right: 28px;
+}
+
+.set-combo-toggle {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 26px;
+  border: none;
+  border-radius: 0 4px 4px 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  font-size: 0.9em;
+}
+
+.set-combo-toggle:hover {
+  opacity: 1;
+  background: var(--control-hover-bg);
+}
+
+.set-combo-list {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 3px 0;
+  list-style: none;
+  background: var(--menu-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.set-combo-list [role="option"] {
+  padding: 5px 9px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.set-combo-list [role="option"]:hover,
+.set-combo-list [role="option"].is-active {
+  background: var(--row-hover-bg);
+}
+
+.set-combo-list [role="option"].is-current {
+  font-weight: 600;
+}
+
+/* The entry that empties the field is no place, so it does not read as one */
+.set-combo-list [role="option"].is-empty {
+  font-style: italic;
+  opacity: 0.75;
+  border-bottom: 1px solid var(--border);
+}
+
 .set-field input:disabled {
   opacity: 0.6;
   background: #8881;
@@ -2294,17 +2364,23 @@ a.menu-foot-update:hover { text-decoration: underline; }
 #logdetail-dialog { min-width: min(520px, 92vw); }
 #logdetail-dialog .set-form { grid-template-columns: 1fr; }
 
-/* A toggle reads better next to its label than under it */
+/* A toggle sits on the line of its label, centred on it however many lines
+   the label and its pills wrap into, and the description runs below both at
+   full width. Centred on label and description together, the switch drifted
+   down into the description and read as belonging to its text. */
 .set-field-toggle {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
-  gap: 2px 10px;
+  /* A taller neighbour in the form row would otherwise share its height out
+     between label and description and push the description down */
+  align-content: start;
+  gap: 3px 10px;
 }
 
-.set-field-toggle .set-field-label { grid-column: 1; }
-.set-field-toggle .set-switch { grid-column: 2; grid-row: 1 / span 2; }
-.set-field-toggle small { grid-column: 1; }
+.set-field-toggle .set-field-label { grid-column: 1; grid-row: 1; }
+.set-field-toggle .set-switch { grid-column: 2; grid-row: 1; align-self: center; }
+.set-field-toggle small { grid-column: 1 / -1; grid-row: 2; }
 
 /* Small variant of the monitoring switch */
 .set-switch {
@@ -2434,6 +2510,53 @@ a.menu-foot-update:hover { text-decoration: underline; }
 
 .set-info:hover::after,
 .set-info:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* The i at the end of a field description. Its tip is laid out against the
+   field rather than against the icon, which can sit anywhere on the last line
+   of the text: it opens right under the description at the width of the
+   field, so it never leaves the card on either side, on a phone included. */
+.set-field {
+  position: relative;
+}
+
+/* The faded look of a description moves from the line to its text: opacity
+   on the line would make it a layer of its own, and the tip inside it would
+   come out faded and underneath the next field. */
+.set-field small.set-described {
+  opacity: 1;
+}
+
+.set-described > span:first-child {
+  opacity: 0.7;
+}
+
+.set-info-inline {
+  position: static;
+  width: 14px;
+  height: 14px;
+  margin-left: 2px;
+  vertical-align: 1px;
+  font-size: 0.62rem;
+}
+
+.set-info-inline::after {
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+}
+
+/* A tap focuses the icon without :focus-visible on a touch screen. The icon
+   itself is faded, and the tip inside it with it, so both come up. */
+.set-info-inline:focus {
+  opacity: 1;
+}
+
+.set-info-inline:focus::after {
   opacity: 1;
   visibility: visible;
 }

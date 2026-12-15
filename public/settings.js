@@ -61,6 +61,22 @@ function fieldText(field, part) {
     return window.I18N.has(key) ? t(key) : field[part];
 }
 
+/**
+ * The description under a field: one or two sentences, and an i at their end
+ * when the schema has more to say, which shows the rest on hover or focus. A
+ * description running to five sentences pushed every field below it out of
+ * sight, and most of it is read once.
+ */
+function fieldDescription(field) {
+    const details = field.details ? fieldText(field, "details") : "";
+    const info = details
+        ? ` <span class="set-info set-info-inline" tabindex="0" role="note"
+                  aria-label="${escapeHtml(details)}" data-tip="${escapeHtml(details)}">i</span>`
+        : "";
+    if (!info) return `<small>${escapeHtml(fieldText(field, "description"))}</small>`;
+    return `<small class="set-described"><span>${escapeHtml(fieldText(field, "description"))}</span>${info}</small>`;
+}
+
 /** The label of one option of a field, falling back to the value itself. */
 function optionText(field, option) {
     const key = `settings.field.${field.key}.option.${option}`;
@@ -745,6 +761,138 @@ function renderSettings() {
     document.getElementById("add-apikey")?.addEventListener("click", () => openApiKeyDialog());
     // The card was just rebuilt, so the list has to be painted into the new one
     renderApiKeys();
+    loadFieldSuggestions(container);
+}
+
+/**
+ * The suggestions loaded for each field, by field key. Kept here rather than
+ * read back from the list, which only holds the entries that match what is
+ * typed.
+ */
+const fieldSuggestions = new Map();
+
+/**
+ * Loads the suggestions of every field whose schema names a route for them
+ * and wires its list.
+ *
+ * The route answers an array of strings. A failure leaves the field without a
+ * list and says nothing: it is a plain text field then, and the reason, an
+ * unreachable Spoolman for example, is shown where it belongs.
+ */
+function loadFieldSuggestions(container) {
+    container.querySelectorAll("input[data-suggestions]").forEach(async input => {
+        const key = input.id.replace(/^set-/, "");
+        wireCombo(input, key);
+        try {
+            const entries = await fetchJson(`.${input.dataset.suggestions}`);
+            fieldSuggestions.set(key, Array.isArray(entries) ? entries.filter(entry => typeof entry === "string") : []);
+        } catch {
+            fieldSuggestions.set(key, []);
+        }
+        // The button opens the whole list, so it is only offered with one
+        const toggle = input.parentElement.querySelector(".set-combo-toggle");
+        if (toggle) toggle.hidden = !fieldSuggestions.get(key).length && !input.dataset.empty;
+    });
+}
+
+/**
+ * Makes a suggestion field behave like a combo box: typing filters the list,
+ * the button next to the field shows all of it, arrows and Enter pick an
+ * entry, Escape and leaving the field close it. Anything else can be typed.
+ *
+ * A field whose schema says what an empty value means gets that as the first
+ * entry, which empties the field. Clearing a text field by hand is something
+ * nobody finds in a list of places.
+ */
+function wireCombo(input, key) {
+    const combo = input.parentElement;
+    const list = combo.querySelector(".set-combo-list");
+    const toggle = combo.querySelector(".set-combo-toggle");
+    let active = -1;
+
+    const options = () => [...list.querySelectorAll("[role=option]")];
+
+    const close = () => {
+        list.hidden = true;
+        input.setAttribute("aria-expanded", "false");
+        input.removeAttribute("aria-activedescendant");
+        active = -1;
+    };
+
+    const open = showAll => {
+        const query = input.value.trim().toLowerCase();
+        const entries = (fieldSuggestions.get(key) ?? [])
+            .filter(entry => showAll || !query || entry.toLowerCase().includes(query))
+            .map(entry => ({ value: entry, label: entry }));
+        if (input.dataset.empty && (showAll || !query)) {
+            entries.unshift({ value: "", label: input.dataset.empty, empty: true });
+        }
+        if (!entries.length) return close();
+
+        list.innerHTML = entries
+            .map((entry, index) => {
+                const classes = [entry.value === input.value ? "is-current" : "", entry.empty ? "is-empty" : ""].join(" ").trim();
+                return `<li role="option" id="${input.id}-option-${index}" class="${classes}"
+                            data-value="${escapeHtml(entry.value)}">${escapeHtml(entry.label)}</li>`;
+            })
+            .join("");
+        list.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+        active = -1;
+    };
+
+    const highlight = index => {
+        const all = options();
+        if (!all.length) return;
+        active = (index + all.length) % all.length;
+        all.forEach((option, i) => option.classList.toggle("is-active", i === active));
+        all[active].scrollIntoView({ block: "nearest" });
+        input.setAttribute("aria-activedescendant", all[active].id);
+    };
+
+    const pick = option => {
+        input.value = option.dataset.value;
+        // What a keystroke would send, so the save button and the warning
+        // about unsaved changes notice the pick
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        close();
+    };
+
+    input.addEventListener("input", event => {
+        // Our own event after a pick, which must not open the list again
+        if (event.isTrusted) open(false);
+    });
+    input.addEventListener("blur", close);
+    input.addEventListener("keydown", event => {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            if (list.hidden) open(true);
+            highlight(active + (event.key === "ArrowDown" ? 1 : -1));
+        } else if (event.key === "Enter" && !list.hidden && active >= 0) {
+            event.preventDefault();
+            pick(options()[active]);
+        } else if (event.key === "Escape" && !list.hidden) {
+            event.preventDefault();
+            close();
+        }
+    });
+
+    // mousedown rather than click: the field loses its focus on mousedown, and
+    // its blur would close the list before a click could land on it
+    list.addEventListener("mousedown", event => {
+        event.preventDefault();
+        const option = event.target.closest("[role=option]");
+        if (option) pick(option);
+    });
+    toggle?.addEventListener("mousedown", event => {
+        event.preventDefault();
+        if (list.hidden) {
+            input.focus();
+            open(true);
+        } else {
+            close();
+        }
+    });
 }
 
 /* ---- Connection tests ---- */
@@ -903,7 +1051,7 @@ function openLogDetailDialog(printer) {
                 <div class="set-slider-scale">
                     ${levelField.options.map(option => `<span>${escapeHtml(optionText(levelField, option))}</span>`).join("")}
                 </div>
-                <small>${escapeHtml(fieldText(levelField, "description"))}</small>
+                ${fieldDescription(levelField)}
             </div>
             <div class="set-field">
                 <label class="set-field-label"><span>${escapeHtml(fieldText(categoryField, "label"))}</span></label>
@@ -915,7 +1063,7 @@ function openLogDetailDialog(printer) {
                             <span>${escapeHtml(optionText(categoryField, option))}</span>
                         </label>`).join("")}
                 </div>
-                <small>${escapeHtml(fieldText(categoryField, "description"))}</small>
+                ${fieldDescription(categoryField)}
             </div>
             <div class="set-field set-field-toggle">
                 <label class="set-field-label" for="ld-trace"><span>${escapeHtml(fieldText(traceField, "label"))}</span></label>
@@ -923,7 +1071,7 @@ function openLogDetailDialog(printer) {
                     <input type="checkbox" id="ld-trace" ${trace ? "checked" : ""}>
                     <span class="set-switch-track"></span>
                 </label>
-                <small>${escapeHtml(fieldText(traceField, "description"))}</small>
+                ${fieldDescription(traceField)}
             </div>
             ${budget}
             ${exportRow}
@@ -1243,7 +1391,10 @@ function renderHeaderField(field) {
     const reset = isDefault(field)
         ? ""
         : `<button type="button" class="set-reset" data-reset="${field.key}">${escapeHtml(t("settings.badge.default"))}</button>`;
-    const description = fieldText(field, "description");
+    // The header has no room for a line under the field, so the tip carries
+    // all of it
+    const description = [fieldText(field, "description"), field.details ? fieldText(field, "details") : ""]
+        .filter(Boolean).join(" ");
 
     return `<div class="set-head-field">
                 <label for="${id}">${escapeHtml(fieldText(field, "label"))}</label>
@@ -1284,6 +1435,27 @@ function renderField(field) {
         // the printer access code follows.
         input = `<input type="password" id="${id}" autocomplete="new-password"
                         placeholder="${escapeHtml(t(hasValue[field.key] ? "settings.placeholder.unchanged" : "settings.placeholder.notSet"))}">`;
+    } else if (field.suggestions) {
+        // A list of its own rather than a datalist. A datalist only shows the
+        // entries that match what is in the field, so a filled field offered
+        // nothing but its own value, and browsers mix their autofill into it
+        // and took the field for an email address. The ignore attributes keep
+        // the password managers out of a field that holds no credential. The
+        // list is filled by loadFieldSuggestions() once the card is in the
+        // page, so a slow or unreachable source never holds the settings back.
+        const empty = field.empty ? fieldText(field, "empty") : "";
+        input = `<div class="set-combo">
+                     <input type="text" id="${id}" value="${escapeHtml(value ?? "")}"
+                            placeholder="${escapeHtml(empty)}" data-empty="${escapeHtml(empty)}"
+                            autocomplete="off" spellcheck="false"
+                            data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
+                            role="combobox" aria-autocomplete="list" aria-expanded="false"
+                            aria-controls="${id}-list" data-suggestions="${escapeHtml(field.suggestions)}">
+                     <button type="button" class="set-combo-toggle" tabindex="-1" hidden
+                             aria-label="${escapeHtml(t("settings.suggestions.show"))}"
+                             title="${escapeHtml(t("settings.suggestions.show"))}">▾</button>
+                     <ul class="set-combo-list" id="${id}-list" role="listbox" hidden></ul>
+                 </div>`;
     } else {
         input = `<input type="text" id="${id}" value="${escapeHtml(value ?? "")}">`;
     }
@@ -1308,7 +1480,7 @@ function renderField(field) {
                     <span>${escapeHtml(fieldText(field, "label"))}</span>${badges}
                 </label>
                 ${input}
-                <small>${escapeHtml(fieldText(field, "description"))}</small>
+                ${fieldDescription(field)}
             </div>`;
 }
 

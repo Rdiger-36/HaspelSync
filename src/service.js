@@ -1,9 +1,9 @@
 import { serverLogFilePath } from "./config.js";
 import { RESTART_EXIT_CODE } from "./supervisor.js";
-import { settingsLoadIssues, spoolmanUrl } from "./settings.js";
+import { settings, settingsLoadIssues, spoolmanUrl } from "./settings.js";
 import { state } from "./state.js";
 import { printers, ensurePrinterLogFile } from "./printers.js";
-import { checkAndSetExtraField, detectNativeTagSupport, tagMigrationStatus } from "./spoolman.js";
+import { checkAndSetExtraField, detectNativeTagSupport, ensureStorageLocationField, tagMigrationStatus } from "./spoolman.js";
 import { closeMqtt, monitorSpoolman, monitorSpoolmanBackground, monitorPrinters } from "./mqtt.js";
 
 /**
@@ -50,6 +50,11 @@ async function bootstrapSpoolman() {
             : `Spoolman ${state.spoolmanVersion ?? "of an unknown version"} has no native tags, spools are linked through extra.tag alone`);
 
         if (nativeTags) await reportPendingTagMigration();
+
+        // Before the first AMS update as well: a spool loaded without the field
+        // would lose the shelf it came from. Switching the setting on later
+        // asks for it from the settings route.
+        if (settings.SET_LOCATION) await ensureStorageLocationField();
 
         startMonitors();
     } finally {
@@ -134,6 +139,7 @@ export function restartSpoolmanConnection() {
     state.spoolmanVersion = null;
     state.spoolmanNativeTags = null;
     state.tagMigrationPending = null;
+    state.storageLocationField = null;
     // Force a full rebuild of the slot data, it was matched against spools of
     // the previous instance.
     for (const printer of printers) {

@@ -50,11 +50,21 @@ Ordered by how likely a user is to hit it.
   values derived from the H3C format and ha-bambulab issue 2422 (unit 33,
   seven trays, module `n11a`). Seen on the printer: five tagged spools linked
   to `F1` to `F5`, an untagged one assigned to `F6`, a finished print from
-  `F2` booked on its spool. Still open, asked for as a trace in PR #299:
-  - a report fixture in `test/fixtures/reports/`, as the H3C has
-  - whether `print.mapping` is reported, and if not, where Bambu Studio puts
-    the AMS 3P in its filament list (`orderedAmsSlots()` guesses after `E`)
-  - the external holder: which `vir_slot` id it reports under, never seen
+  `F2` booked on its spool. Settled by the user's raw MQTT trace of
+  2026-12-21 (`test/fixtures/reports/p3c.json`): unit 33 with seven slots, one
+  zone over all seven, `print.mapping` reported with one entry per filament
+  (six AMS 3P slots), `device.extruder.info[0].snow` naming the running slot.
+  Still open:
+  - where Bambu Studio puts the AMS 3P in its filament list, which only
+    matters if `print.mapping` is ever missing (`orderedAmsSlots()` guesses
+    after `E`)
+  - the external holder: the P3C has one extruder and still lists seven
+    `vir_slot` entries, 249 to 255, all empty in the trace. Empty holders
+    become no unit, so nothing shows today. Loaded, the entry would be
+    labelled by its id like an H3C holder: 255 `External`, 254 `External-2`,
+    249 `External-7`. Which id the one real holder uses is never seen; if it
+    is not 255, the spool lands on an `External-N` label rather than
+    `External`
   - whether the AMS 3P dries; `modelCanDry()` does not know the model and
     answers null, so a countdown in the report would still show
   - how Bambu Studio names the seven slots

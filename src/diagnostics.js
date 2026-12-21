@@ -17,6 +17,7 @@ import {
     exportPrinters,
     exportSettings,
     maskCodes,
+    maskSecrets,
     maskPath,
     maskSerial,
     maskText,
@@ -192,10 +193,11 @@ export async function buildDiagnosticsBundle({ anonymize = true, scope = null, c
     const included = scope ?? parseDiagnosticsScope(undefined, printers);
     const zip = new AdmZip();
     const known = knownValues();
-    // Even the full bundle loses the access codes. The service does not write
+    // Even the full bundle loses the access codes and every other credential,
+    // a camera key in the MQTT trace among them. The service does not write
     // them to a log on purpose, and "on purpose" is not a guarantee worth
     // handing out.
-    const mask = text => (anonymize ? maskText(text, known) : maskCodes(text, known.codes));
+    const mask = text => (anonymize ? maskText(text, known) : maskSecrets(maskCodes(text, known.codes)));
 
     const info = {
         generated: new Date().toISOString(),

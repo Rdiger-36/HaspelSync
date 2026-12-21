@@ -8,12 +8,16 @@ import {
     maskHost,
     maskIntIp,
     maskIp,
+    maskJobName,
+    maskMac,
     maskPath,
+    maskSecrets,
     maskSerial,
     maskTag,
     maskCloudUrl,
     maskText,
     maskUrl,
+    isSecretKey,
 } from "../src/anonymize.js";
 
 test("an IPv4 address keeps its network and loses its host", () => {
@@ -247,5 +251,76 @@ test("an address reported as an integer keeps its subnet and loses its host", ()
     assert.equal(
         maskText(`{"net":{"conf":0,"info":[{"ip":1291954368,"mask":16777215},{"ip":0,"mask":0}]}}`, {}),
         `{"net":{"conf":0,"info":[{"ip":"192.168.1.XXX","mask":16777215},{"ip":0,"mask":0}]}}`,
+    );
+});
+
+// A camera liveview answer as it reaches the MQTT trace, made up from the shape
+// of the one in issue #297, with synthetic values only
+const LIVEVIEW = `{"camera":{"command":"liveview","sequence_id":"0","result":"success","authkey":"q8Zr3TmYfake","passwd":"Kx91LmnoFake","ttcode_enc":"ZmFrZS10dGNvZGUtZW5j","region":"eu","enc_type":2}}`;
+
+test("a camera liveview answer loses its credentials and keeps everything else", () => {
+    const masked = maskText(LIVEVIEW, {});
+    for (const secret of ["q8Zr3TmYfake", "Kx91LmnoFake", "ZmFrZS10dGNvZGUtZW5j"]) assert.ok(!masked.includes(secret), secret);
+    assert.equal(
+        masked,
+        `{"camera":{"command":"liveview","sequence_id":"0","result":"success","authkey":"XXX","passwd":"XXX","ttcode_enc":"XXX","region":"eu","enc_type":2}}`,
+    );
+});
+
+test("a credential is recognised by its key, not by a list of three names", () => {
+    for (const key of ["passwd", "password", "Password", "authkey", "auth_key", "auth", "token", "access_token", "access_code", "dev_access_code", "ttcode", "ttcode_enc", "secret", "client_secret", "api_key", "apiKey", "key", "private_key", "cookie", "signature", "Authorization", "pwd"]) {
+        assert.ok(isSecretKey(key), key);
+    }
+    // Keys of a real report that only contain one of the words
+    for (const key of ["wifi_signal", "enc_type", "encrypted_type", "err_code", "mc_print_error_code", "code", "cur_state_code", "tray_info_idx", "sequence_id", "keyboard", "monkey", "gcode_state"]) {
+        assert.ok(!isSecretKey(key), key);
+    }
+});
+
+test("a credential is masked wherever it is nested and however it is written", () => {
+    // Nested, numeric, pretty printed and escaped once more inside a logged string
+    assert.equal(maskText(`{"a":{"b":[{"ttcode":{"key":12345}}]}}`, {}), `{"a":{"b":[{"ttcode":{"key":"XXX"}}]}}`);
+    assert.equal(maskText(`{\n    "passwd" : "Kx91LmnoFake"\n}`, {}), `{\n    "passwd" : "XXX"\n}`);
+    assert.equal(maskText(`payload "{\\"passwd\\":\\"Kx91LmnoFake\\",\\"name\\":\\"ok\\"}"`, {}), `payload "{\\"passwd\\":\\"XXX\\",\\"name\\":\\"ok\\"}"`);
+    // A value with an escaped quote of its own does not end early
+    assert.equal(maskText(`{"token":"ab\\"cd","x":1}`, {}), `{"token":"XXX","x":1}`);
+    // Not set is no secret and says something
+    assert.equal(maskText(`{"passwd":""}`, {}), `{"passwd":""}`);
+});
+
+test("a credential in a URL or a parameter is masked", () => {
+    assert.equal(
+        maskSecrets(`rtsps://bblp:Kx91LmnoFake@192.168.1.77:322/streaming/live/1?token=abcd1234&channel=1`),
+        `rtsps://XXX@192.168.1.77:322/streaming/live/1?token=XXX&channel=1`,
+    );
+    assert.equal(maskSecrets(`connect passwd=Kx91LmnoFake region=eu`), `connect passwd=XXX region=eu`);
+    assert.equal(maskSecrets(`Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.fake`), `Authorization: Bearer XXX`);
+});
+
+test("the job name is masked, its extension and every other place it appears with it", () => {
+    assert.equal(maskJobName("Birthday present for Anna.gcode.3mf"), "XXX.gcode.3mf");
+    assert.equal(maskJobName("Benchy"), "XXX");
+    assert.equal(maskJobName(""), "");
+    assert.equal(
+        maskText(`{"print":{"subtask_name":"Birthday present for Anna","gcode_file":"/sdcard/Birthday present for Anna.gcode.3mf","project_name":""}}`, {}),
+        `{"print":{"subtask_name":"XXX","gcode_file":"/sdcard/XXX.gcode.3mf","project_name":""}}`,
+    );
+});
+
+test("the print ids keep four characters, a placeholder stays", () => {
+    assert.equal(
+        maskText(`{"task_id":"512345678","subtask_id":"512345679","job_id":412345678,"project_id":"612345678","design_id":"0","profile_id":"712345678","model_id":"US1a2b3c4d5e","lan_task_id":"0"}`, {}),
+        `{"task_id":"5123XXXXX","subtask_id":"5123XXXXX","job_id":"4123XXXXX","project_id":"6123XXXXX","design_id":"0","profile_id":"7123XXXXX","model_id":"US1aXXXXXXXX","lan_task_id":"0"}`,
+    );
+});
+
+test("a hardware address keeps the maker's half", () => {
+    assert.equal(maskMac("a4:c1:38:12:34:56"), "a4:c1:38:XX:XX:XX");
+    assert.equal(maskMac("A4C138123456"), "A4C138XXXXXX");
+    // What a P3C reports under net.info[].mac
+    assert.equal(maskMac("9ba46a30e93156de"), "9ba4XXXXXXXXXXXX");
+    assert.equal(
+        maskText(`{"net":{"info":[{"ip":0,"mac":"9ba46a30e93156de"},{"mac":""}]}} station A4-C1-38-12-34-56`, {}),
+        `{"net":{"info":[{"ip":0,"mac":"9ba4XXXXXXXXXXXX"},{"mac":""}]}} station A4-C1-38-XX-XX-XX`,
     );
 });

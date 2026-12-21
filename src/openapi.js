@@ -1323,7 +1323,7 @@ export function buildOpenApiDocument() {
     op("get", "/api/logs/download", {
         tags: ["Logs"],
         summary: "Download several logs as one zip",
-        description: "The logs `scope` names, each with its rotated history, without the configuration files the diagnostics bundle carries. Anonymised unless `anonymize=false`; the access codes are masked in both variants.",
+        description: "The logs `scope` names, each with its rotated history, without the configuration files the diagnostics bundle carries. Anonymised unless `anonymize=false`; the access codes and every other credential, passwords, camera keys and tokens, are masked in both variants.",
         "x-download": true,
         parameters: [{
             name: "scope",
@@ -1347,7 +1347,7 @@ export function buildOpenApiDocument() {
     op("get", "/api/logs/{printerId}/download", {
         tags: ["Logs"],
         summary: "Download a log with its rotated history",
-        description: "One file as it is, several as a zip. Anonymised unless `anonymize=false`: addresses, serials and paths are masked. The access codes are masked in both variants.",
+        description: "One file as it is, several as a zip. Anonymised unless `anonymize=false`: addresses, serials, paths, job names, print ids and hardware addresses are masked. The access codes and every other credential, passwords, camera keys and tokens, are masked in both variants.",
         "x-download": true,
         parameters: [logSource, {
             name: "anonymize",
@@ -1387,7 +1387,7 @@ export function buildOpenApiDocument() {
     op("get", "/api/diagnostics/download", {
         tags: ["Service"],
         summary: "Download the support bundle",
-        description: "A zip with the logs, the configuration and the facts about the installation. The configuration files are always in it; `scope` chooses the logs. Anonymised unless `anonymize=false`, and the access codes are replaced in both variants.",
+        description: "A zip with the logs, the configuration and the facts about the installation. The configuration files are always in it; `scope` chooses the logs. Anonymised unless `anonymize=false`, and the access codes and every other credential, passwords, camera keys and tokens, are replaced in both variants.",
         "x-download": true,
         parameters: [{
             name: "scope",

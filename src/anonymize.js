@@ -73,6 +73,131 @@ const LONG_TAG = /(?<!"md5"\s*:\s*")\b[0-9A-F]{32}\b/g;
 // a report; the host says which cloud the print came through and stays.
 const JSON_URL = /("url"\s*:\s*")(https?:\/\/[^"]*)(")/g;
 
+// A key whose value is a credential. Matched by its name rather than listed
+// one by one, because the one that leaked was not a key anybody had thought of:
+// a camera liveview answer in the MQTT trace carries `authkey`, `passwd` and
+// `ttcode_enc`, and the next firmware may call the same thing something else.
+// What it may not match is a harmless key that only contains one of these
+// words: `wifi_signal`, `enc_type`, `encrypted_type` and the `*_code` error
+// numbers of a report all stay, which is why `sign`, `enc` and `code` appear
+// only as whole words or as a suffix that means what it says.
+const SECRET_KEY = /passw|pwd|secret|token|authkey|auth_key|api_?key|access_?code|ttcode|cookie|credential|signature|private_?key|authori[sz]ation|_enc$|_key$|^(?:auth|key|pass|sign|sig)$/i;
+// A key and its value in a JSON document, the value being a string or a
+// scalar. Objects and arrays are left to the keys inside them.
+const JSON_SCALAR = /("([A-Za-z0-9_.-]+)"\s*:\s*)("(?:\\.|[^"\\])*"|-?\d[\d.eE+-]*|true|false)/g;
+// The same inside a JSON string, where a payload logged as text is encoded once
+// more and every quote of it is escaped.
+const ESCAPED_JSON_SCALAR = /(\\"([A-Za-z0-9_.-]+)\\"\s*:\s*)(\\"(?:[^"\\]|\\(?!"))*\\"|-?\d[\d.eE+-]*|true|false)/g;
+// A credential handed over as a parameter, `?token=...` in a URL or
+// `passwd=...` in a line of text.
+const PARAM = /\b([A-Za-z0-9_.-]+)=([^\s&"',;]+)/g;
+// The user and password part of a URL: `rtsps://bblp:secret@192.168.1.2/...`
+const URL_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@"'?#]+@/gi;
+// An HTTP credential as it is written in a header. Basic and Digest only after
+// the header's name: on their own they are words of a log line, and "PLA Basic"
+// is followed by the eight hex digits of its colour.
+const AUTH_HEADER = /\b(Authorization\s*[:=]\s*)(?:(Basic|Digest|Bearer)\s+)?[^\s"',;]+/gi;
+const BEARER = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/g;
+
+// The name of a print job: the file name a user gave the model, which can say
+// a lot more about them than a serial number does. The extension is kept,
+// because whether a job came as a .gcode.3mf or a .gcode is part of what a
+// report about a sliced file that was not found needs.
+const JSON_JOB_NAME = /("(?:subtask_name|project_name)"\s*:\s*")((?:\\.|[^"\\])*)(")/g;
+// The ids of a print in Bambu's cloud and on MakerWorld. They tie a report to
+// the user's print history and to the model they printed, so they keep four
+// characters like a tag: enough to see that two lines are about the same print,
+// which is what a report about a mixed up file needs (issue #179).
+const JSON_PRINT_ID = /("(?:design_id|task_id|lan_task_id|project_id|subtask_id|job_id|profile_id|model_id|user_id|userid)"\s*:\s*)("(?:\\.|[^"\\])*"|\d+)/g;
+// A hardware address under its key in a raw report, `net.info[].mac`, which a
+// printer reports without separators, and anywhere in the text in its usual
+// form.
+const JSON_MAC = /("mac"\s*:\s*")([^"]*)(")/g;
+const MAC = /\b([0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}\2[0-9A-Fa-f]{2})\2[0-9A-Fa-f]{2}\2[0-9A-Fa-f]{2}\2[0-9A-Fa-f]{2}\b/g;
+
+/** True for a key whose value is a credential. */
+export function isSecretKey(key) {
+    return SECRET_KEY.test(String(key ?? ""));
+}
+
+/**
+ * Removes every credential from a text, whatever key it sits under.
+ *
+ * Runs on the full export as well as on the anonymised one, for the reason
+ * access codes do: a camera key or a password is never useful in a report and
+ * always harmful in one. An empty value stays, because "not set" is something
+ * a report may need and is no secret.
+ *
+ * @param {string} text - the text
+ * @returns {string} the text without them
+ */
+export function maskSecrets(text) {
+    let out = String(text ?? "");
+
+    const scalar = (match, head, key, value) => {
+        if (!isSecretKey(key) || value === '""' || value === '\\"\\"') return match;
+        return value.startsWith("\\") ? `${head}\\"${MASKED_CODE}\\"` : `${head}"${MASKED_CODE}"`;
+    };
+    out = out.replace(JSON_SCALAR, scalar);
+    out = out.replace(ESCAPED_JSON_SCALAR, scalar);
+    out = out.replace(PARAM, (match, key) => (isSecretKey(key) ? `${key}=${MASKED_CODE}` : match));
+    out = out.replace(URL_USERINFO, (match, scheme) => `${scheme}${MASKED_CODE}@`);
+    out = out.replace(AUTH_HEADER, (match, head, scheme) => `${head}${scheme ? `${scheme} ` : ""}${MASKED_CODE}`);
+    out = out.replace(BEARER, (match, scheme) => `${scheme} ${MASKED_CODE}`);
+
+    return out;
+}
+
+/**
+ * Masks the name of a print job and keeps its extension.
+ *
+ * @param {string} value - the job name
+ * @returns {string} the mask, followed by the extension when there is one
+ */
+export function maskJobName(value) {
+    const name = String(value ?? "");
+    if (!name) return name;
+    const extension = name.match(/(?:\.gcode)?\.3mf$|\.gcode$/i)?.[0] ?? "";
+    return MASKED_CODE + extension;
+}
+
+/**
+ * Keeps the half of a hardware address that names the maker and masks the
+ * half that names the device, the way an IP address keeps its subnet.
+ * Anything not shaped like one is masked like a tag.
+ *
+ * @param {string} value - the address
+ * @returns {string} the masked address, the same length as the input
+ */
+export function maskMac(value) {
+    const mac = String(value ?? "");
+    if (/^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$/.test(mac)) return mac.slice(0, 8) + mac.slice(8).replace(/[0-9A-Fa-f]/g, "X");
+    if (/^[0-9A-Fa-f]{12}$/.test(mac)) return mac.slice(0, 6) + "X".repeat(6);
+    return maskTag(mac);
+}
+
+/**
+ * Masks the job names in a text: under their keys first, and then wherever else
+ * the same name turns up, a log line or the `gcode_file` of the same report.
+ * A name shorter than four characters is only masked under its key, because
+ * replacing it everywhere would cut up words that merely contain it.
+ */
+function maskJobNames(text) {
+    const names = new Set();
+    let out = text.replace(JSON_JOB_NAME, (match, head, value, tail) => {
+        if (value.length >= 4) names.add(value);
+        return head + maskJobName(value) + tail;
+    });
+
+    // Longest first, so a name that contains another one cannot leave a tail
+    for (const name of [...names].sort((a, b) => b.length - a.length)) {
+        const bare = name.replace(/(?:\.gcode)?\.3mf$|\.gcode$/i, "");
+        if (bare.length >= 4) out = out.replaceAll(bare, MASKED_CODE);
+    }
+
+    return out;
+}
+
 /** The placeholders a slot reports instead of a tag. Neither identifies a spool. */
 function isTagPlaceholder(value) {
     return value === "" || value === "N/A" || /^0+$/.test(value);
@@ -314,7 +439,19 @@ export function maskCodes(text, codes = []) {
  * @returns {string} the masked text
  */
 export function maskText(text, known = {}) {
-    let out = String(text ?? "");
+    // Credentials before anything else, so no later pass can leave a piece of
+    // one behind by masking part of it in its own way
+    let out = maskSecrets(text);
+    out = maskJobNames(out);
+    out = out.replace(JSON_PRINT_ID, (match, head, value) => {
+        const quoted = value.startsWith('"');
+        const id = quoted ? value.slice(1, -1) : value;
+        const masked = maskTag(id);
+        // Quoted, like an address read from an integer: a masked id is no number
+        return masked === id ? match : `${head}"${masked}"`;
+    });
+    out = out.replace(JSON_MAC, (match, head, value, tail) => head + maskMac(value) + tail);
+    out = out.replace(MAC, match => maskMac(match));
 
     // Tags first, and only where the text around the value says that it is one.
     // A masked tag keeps four characters and is filled with X from there, so

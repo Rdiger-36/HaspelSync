@@ -23,6 +23,9 @@ function anonymizedNote() {
         <li>${t("export.note.serial", { mask: "<code>X</code>" })}</li>
         <li>${t("export.note.accessCode")}</li>
         <li>${t("export.note.spoolmanHost")}</li>
+        <li>${t("export.note.jobName")}</li>
+        <li>${t("export.note.printIds")}</li>
+        <li>${t("export.note.mac", { from: "<code>a4:c1:38:12:34:56</code>", to: "<code>a4:c1:38:XX:XX:XX</code>" })}</li>
     </ul>
     <p class="set-note">${t("export.note.kept")}</p>`;
 }

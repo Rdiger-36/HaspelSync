@@ -575,10 +575,28 @@ for the same reason, they identify a piece of filament. If this is revisited,
 the right shape is an extra "also replace the printer names" switch, not a
 different default.
 
+The name of a print job is the exception. It is the file name a user gave a
+model, says what they print rather than how their network looks, and in a
+public issue that is more than a report needs. `subtask_name` and
+`project_name` are masked with their extension kept, and the same name is
+masked wherever else it appears in the same file, `gcode_file` included. A
+printer log on its own is not covered: its lines name the job in prose, and
+nothing in that file says which words are the name. The cloud and MakerWorld
+ids of a print keep four characters like a tag, and a MAC address keeps the
+maker's half like an IP address keeps its subnet.
+
 **The access code is masked in the full export as well.** The service never
 writes it to a log on purpose, but "on purpose" is not a guarantee worth handing
 out, and the code is the one value that is never useful in a bug report. "Full"
 therefore means the addresses, serials and paths, which is what the dialog says.
+
+The same goes for every other credential, since a camera liveview answer in the
+MQTT trace of issue #297 carried `authkey`, `passwd` and `ttcode_enc` in clear
+text into an anonymised export. `maskSecrets()` finds them by the name of their
+key, not by a list, wherever the key is nested, escaped inside a logged string,
+in a URL parameter or as the user part of a URL, and it runs on both variants.
+`isSecretKey()` and its test hold which keys of a real report must not be taken
+for one: `wifi_signal`, `enc_type` and the `*_code` error numbers.
 
 **Serials are masked before access codes**, in `maskText()`. An eight character
 access code can appear inside a fifteen character Bambu serial; masking the code

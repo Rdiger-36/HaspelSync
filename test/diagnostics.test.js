@@ -11,6 +11,36 @@ let app;
 
 const printer = { id: "01P00A000000042", code: "87654321", ip: "192.168.178.55", name: "Test printer" };
 
+const TRACE_CURRENT = [
+    `[2026-12-20 10:00:00] {"camera":{"command":"liveview","sequence_id":"0","result":"success","authkey":"q8Zr3TmYfake","passwd":"Kx91LmnoFake","ttcode_enc":"ZmFrZS10dGNvZGUtZW5j"}}`,
+    `[2026-12-20 10:00:01] {"print":{"command":"push_status","sn":"01P00A000000042","subtask_name":"Birthday present for Anna","gcode_file":"/sdcard/Birthday present for Anna.gcode.3mf","task_id":"512345678","model_id":"US1a2b3c4d5e","net":{"info":[{"ip":1291954368,"mac":"9ba46a30e93156de"}]},"ams":{"ams":[{"tray":[{"tag_uid":"3C7249E100000100","tray_uuid":"18F1DE9B4FF74902A7CAA100D8F2CB5F"}]}]}}}`,
+].join("\n") + "\n";
+const TRACE_ROTATED = `[2026-12-19 09:00:00] {"camera":{"command":"liveview","authkey":"OldKeyFake99","passwd":"OldPassFake9","ttcode_enc":"b2xkLXR0Y29kZQ=="}} code 87654321\n`;
+// Everything in the trace that must never leave the installation, in either variant
+const CREDENTIALS = ["q8Zr3TmYfake", "Kx91LmnoFake", "ZmFrZS10dGNvZGUtZW5j", "OldKeyFake99", "OldPassFake9", "b2xkLXR0Y29kZQ==", "87654321"];
+// Everything that only the anonymised variant removes
+const IDENTIFYING = ["01P00A000000042", "Birthday present for Anna", "512345678", "US1a2b3c4d5e", "9ba46a30e93156de", "3C7249E100000100", "18F1DE9B4FF74902A7CAA100D8F2CB5F", "1291954368"];
+
+/**
+ * Writes the raw MQTT trace the credentials of issue #297 leaked from: a camera
+ * liveview answer and a print report, synthetic values only. Two files, so the
+ * rotated one takes the zip branch of the log download. Written by the test
+ * that reads it, because the tests before it leave reports of their own there.
+ */
+function writeTrace() {
+    fs.writeFileSync(path.join(process.env.LOG_DIR, "01P00A000000042.mqtt.log"), TRACE_CURRENT);
+    fs.writeFileSync(path.join(process.env.LOG_DIR, "01P00A000000042.mqtt.log.1"), TRACE_ROTATED);
+}
+
+/** The text of a log download, a single file or every file of a zip. */
+async function downloadText(query) {
+    const response = await fetch(`${app.url}/api/logs/01P00A000000042/download${query}`, { headers: UI_HEADERS });
+    assert.equal(response.status, 200);
+    const body = Buffer.from(await response.arrayBuffer());
+    if (!/zip/.test(response.headers.get("content-type"))) return body.toString("utf-8");
+    return new AdmZip(body).getEntries().map(entry => entry.getData().toString("utf-8")).join("\n");
+}
+
 before(async () => {
     // Seeded through the file rather than POST /api/printers: adding a printer
     // over the API also creates its log file, with a truncating write that lands
@@ -268,4 +298,34 @@ test("the log bundle carries the logs the scope names and nothing of the configu
 
     const refused = await fetch(`${app.url}/api/logs/download?scope=01P00B000000099`, { headers: UI_HEADERS });
     assert.equal(refused.status, 400);
+});
+
+test("no credential of the MQTT trace survives any export", async () => {
+    writeTrace();
+    const exports = {
+        "anonymised trace download": await downloadText("?stream=mqtt"),
+        "full trace download": await downloadText("?stream=mqtt&anonymize=false"),
+        "anonymised bundle": Object.values(await bundle()).join("\n"),
+        "full bundle": Object.values(await bundle("?anonymize=false")).join("\n"),
+    };
+    for (const [name, text] of Object.entries(exports)) {
+        // Both trace files are in every one of them
+        assert.match(text, /liveview/, name);
+        assert.match(text, /2026-12-19 09:00:00/, name);
+        for (const secret of CREDENTIALS) assert.ok(!text.includes(secret), `${secret} in the ${name}`);
+    }
+});
+
+test("the anonymised trace loses what identifies the user and keeps what a report needs", async () => {
+    writeTrace();
+    const text = await downloadText("?stream=mqtt");
+
+    for (const value of IDENTIFYING) assert.ok(!text.includes(value), value);
+    assert.match(text, /"authkey":"XXX","passwd":"XXX","ttcode_enc":"XXX"/);
+    assert.match(text, /"sn":"01P00XXXXXXXXXX"/);
+    assert.match(text, /"subtask_name":"XXX","gcode_file":"\/sdcard\/XXX\.gcode\.3mf"/);
+    assert.match(text, /"task_id":"5123XXXXX","model_id":"US1aXXXXXXXX"/);
+    assert.match(text, /"ip":"192\.168\.1\.XXX","mac":"9ba4XXXXXXXXXXXX"/);
+    assert.match(text, /"tag_uid":"3C72XXXXXXXXXXXX","tray_uuid":"18F1XXXXXXXXXXXXXXXXXXXXXXXXXXXX"/);
+    assert.match(text, /"command":"push_status"/);
 });

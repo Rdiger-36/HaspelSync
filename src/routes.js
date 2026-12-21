@@ -12,7 +12,7 @@ import { IMAGE_NOTICE, dismissLegacyImageNotice, legacyImageNotice } from "./ima
 import { TAG_NOTICE, tagMigrationNotice } from "./tagnotice.js";
 import { buildDiagnosticsBundle, parseDiagnosticsScope, knownValues, systemInfo } from "./diagnostics.js";
 import { checkForUpdate } from "./update.js";
-import { maskCodes, maskSerial, maskText } from "./anonymize.js";
+import { maskCodes, maskSecrets, maskSerial, maskText } from "./anonymize.js";
 import { addPrinter, updatePrinter, updatePrinterLogDetail, removePrinter, syncPrinterIntervals, reprocessSlotsOnNextReport, traceEnabled } from "./printers.js";
 import { restartSpoolmanConnection, restartService } from "./service.js";
 import { state } from "./state.js";
@@ -529,8 +529,9 @@ export function registerRoutes(app, printers) {
             const anonymize = req.query.anonymize !== "false";
             const known = knownValues();
             // The full download keeps the addresses and the serials but still
-            // loses the access codes, for the reason diagnostics.js gives.
-            const mask = text => (anonymize ? maskText(text, known) : maskCodes(text, known.codes));
+            // loses the access codes and every other credential, for the reason
+            // diagnostics.js gives.
+            const mask = text => (anonymize ? maskText(text, known) : maskSecrets(maskCodes(text, known.codes)));
 
             const wantsTrace = req.query.stream === "mqtt";
             let filePath, baseName;
@@ -572,11 +573,10 @@ export function registerRoutes(app, printers) {
                 const suffix = index === 0 ? "current" : `rotated.${index}`;
                 const entry = `${String(position).padStart(2, "0")}_${baseName}.${suffix}.log`;
 
-                if (anonymize) {
-                    zip.addFile(entry, Buffer.from(maskText(await fsp.readFile(file, "utf-8"), known)));
-                } else {
-                    zip.addLocalFile(file, "", entry);
-                }
+                // Read and masked in the full variant as well. Copying the file
+                // as it is handed the rotated files out with their access codes
+                // and camera keys, while the single file download masked them.
+                zip.addFile(entry, Buffer.from(mask(await fsp.readFile(file, "utf-8"))));
             }
 
             const buffer = zip.toBuffer();

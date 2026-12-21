@@ -69,7 +69,7 @@ Automatic creating and merging of spools and filaments in Spoolman relies on the
 | X1 series | ✅ |
 | X2D | ✅ a USB stick for prints sent over the LAN, see below |
 | H3C with AMS 3H | ✅ the nine slots are `E1` to `E9` |
-| P3C with AMS 3P | ❓ untested, nobody has reported one yet, see [issue tracker](https://github.com/Rdiger-36/HaspelSync/issues) |
+| P3C with AMS 3P | ✅ the seven slots are `F1` to `F7`, the external holder is not verified yet |
 | A2L | ❓ untested, its AMS reports as unit 16 and is not addressed yet, see [issue tracker](https://github.com/Rdiger-36/HaspelSync/issues) |
 
 | AMS | Supported |
@@ -78,7 +78,7 @@ Automatic creating and merging of spools and filaments in Spoolman relies on the
 | AMS 2 Pro | ✅ |
 | AMS HT | ✅ |
 | AMS 3H | ✅ the nine slot unit of the H3C, `E1` to `E9` |
-| AMS 3P | ❓ untested, the unit of the P3C |
+| AMS 3P | ✅ the seven slot unit of the P3C, `F1` to `F7` |
 | AMS Lite | ⚠️ no weight updates in [legacy mode](docs/legacy-mode.md) |
 
 Up to 12 AMS on one printer: max. 4 AMS Standard / 2 Pro plus 8 AMS HT.

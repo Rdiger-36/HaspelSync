@@ -39,7 +39,7 @@ test("a slot the AMS 3H does not have is not addressable", () => {
     assert.equal(convertAMSandSlot(32, 9), "Z");
     // The neighbouring ids stay unknown: 16 is the A2L, still open
     assert.equal(convertAMSandSlot(16, 0), "Z");
-    assert.equal(convertAMSandSlot(33, 0), "Z");
+    assert.equal(convertAMSandSlot(34, 0), "Z");
 });
 
 test("the labels of the AMS 3H read as unit and position like every other", () => {

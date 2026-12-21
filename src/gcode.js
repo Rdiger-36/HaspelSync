@@ -1672,10 +1672,12 @@ export function decodeStudioMapping(command) {
  * stages below it then decide exactly as they did before positions were used at
  * all. See `test/gcode.dualnozzle.test.js`.
  *
- * The nine slots of an AMS 3H, `E1` to `E9`, follow the four slot units and
- * come before the holders. That is not measured: the one H3C seen so far
- * (issue #262) reports `print.mapping`, so the estimate never decides there,
- * and an unmeasured position costs as little as the dual nozzle case does.
+ * The nine slots of an AMS 3H, `E1` to `E9`, and the seven of an AMS 3P,
+ * `F1` to `F7`, follow the four slot units and come before the holders. That
+ * is not measured: the one H3C seen so far (issue #262) reports
+ * `print.mapping`, so the estimate never decides there, and an unmeasured
+ * position costs as little as the dual nozzle case does. Whether the P3C
+ * reports `print.mapping` as well is not known yet (issue #297).
  *
  * This is the fallback for a printer that does not report `print.mapping`,
  * which answers the same question and is right where this is only sometimes:
@@ -1695,6 +1697,7 @@ export function orderedAmsSlots(amsIds) {
     const fourSlotUnits = ids.filter(id => /^[A-D][1-4]$/.test(id)).sort();
     // One letter and one digit as well, so the same sort holds
     const nineSlotUnits = ids.filter(id => /^E[1-9]$/.test(id)).sort();
+    const sevenSlotUnits = ids.filter(id => /^F[1-7]$/.test(id)).sort();
 
     const highTemperature = ids.filter(id => /^HT-[A-H]$/.test(id)).sort();
     // 255 before 254, which is the order the printer numbers them in and the
@@ -1703,7 +1706,7 @@ export function orderedAmsSlots(amsIds) {
     // further holders of an H3C follow in their own numbering.
     const external = ids.filter(isExternalSlot).sort(externalOrder);
 
-    return [...fourSlotUnits, ...nineSlotUnits, ...external, ...highTemperature];
+    return [...fourSlotUnits, ...nineSlotUnits, ...sevenSlotUnits, ...external, ...highTemperature];
 }
 
 /** Sorts holder labels by their number: `External` first, then `External-2` and up. */

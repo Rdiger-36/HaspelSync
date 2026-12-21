@@ -36,6 +36,8 @@ test("the real reports name the slot in the printing nozzle", () => {
         "h2c": null,
         // the AMS 3H of an H3C, unit 32 slot 2; its tray_now "2" would be A3
         "h3c": "E3",
+        // the AMS 3P of a P3C, unit 33 slot 3; its tray_now "3" would be A4
+        "p3c": "F4",
     };
 
     for (const [name, slot] of Object.entries(expected)) {

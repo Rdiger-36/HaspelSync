@@ -1821,14 +1821,16 @@ export const EXTRUSION_TOLERANCE = { metres: 0.35, share: 0.1 };
  *   `layer_filament_list`, so filament id 3 of `slice_info.config` is `T2`.
  *   `T255` and `T1000` unload and select nothing, so the filament stays what
  *   it was. Extrusion before the first `T` belongs to the first filament.
- * - The flush after a filament change is counted where the G-code extrudes
- *   it. A P1S and an X1 flush in G-code after the `T`, so it counts for the
- *   new filament on the layer of the change. A P2S leaves the flush to the
- *   firmware, `M620.10 ... L<mm>` with the extrusion lines commented out, so
- *   there it is not counted at all: 79 mm on the two colour fixture, which
- *   the slicer splits between both filaments in a way not worked out here.
- *   `checkLayerExtrusion()` scales the layers to the slicer's amount anyway,
- *   so the flush is still booked, only spread over the filament's layers.
+ * - The flush after a filament change counts for the new filament on the
+ *   layer of the change. A P1S flushes in G-code after the `T`, so the
+ *   extrusion lines count it. A P2S leaves the flush to the firmware: the
+ *   change writes `M620.10 A1 ... L<mm>` before the `T` and comments out the
+ *   extrusion between `; VFLUSH_START` and `; VFLUSH_END`, so there the `L`
+ *   is what counts. Without it the counter missed 32 of the 52 m a 242
+ *   change P2S print booked on one filament, and the G-code was not trusted.
+ *   The `L` only counts once `; VFLUSH_START` follows the `T`: a G-code that
+ *   writes `M620.10` and flushes in G-code as well would otherwise count the
+ *   flush twice. `M620.10` of the start G-code carries no `L`.
  * - `M83` and `M82` switch between relative and absolute extrusion, and `G92 E`
  *   resets the absolute position. Bambu Studio writes relative extrusion, the
  *   absolute branch is there for a G-code that does not.
@@ -1845,9 +1847,18 @@ export function createExtrusionCounter() {
     let relative = true;
     let position = 0;
     let beforeFirst = 0;
+    // The L of the last M620.10 A1, then the flush of the T that followed it
+    let announcedFlush = null;
+    let firmwareFlush = null;
 
     return {
         line(text) {
+            if (firmwareFlush && text.trim() === "; VFLUSH_START") {
+                const layers = byFilament[firmwareFlush.filament] ||= [];
+                layers[layer] = (layers[layer] || 0) + firmwareFlush.mm;
+                firmwareFlush = null;
+                return;
+            }
             const cut = text.indexOf(";");
             const code = (cut === -1 ? text : text.slice(0, cut)).trim();
             if (!code) return;
@@ -1865,9 +1876,17 @@ export function createExtrusionCounter() {
                 if (next) layer = Number(next[1]);
                 return;
             }
+            if (command === "M620.10") {
+                const flush = /\bA1\b.*\bL([\d.]+)/.exec(code);
+                announcedFlush = flush ? Number(flush[1]) : null;
+                firmwareFlush = null;
+                return;
+            }
             const tool = /^T(\d+)$/.exec(command);
             if (tool) {
                 const index = Number(tool[1]);
+                firmwareFlush = index < 255 && announcedFlush > 0 ? { filament: index, mm: announcedFlush } : null;
+                announcedFlush = null;
                 if (index >= 255) return;
                 if (filament === null && beforeFirst) {
                     (byFilament[index] ||= [])[0] = beforeFirst;

@@ -342,6 +342,12 @@ build their Spoolman payload from.
   `filam_bak` are not the signal: during the tail in the tube the P2S reported
   `tray_now` 0 for a slot it never loaded, and the backup group vanished from
   `filam_bak` the moment the spool ran out.
+- **On an A1 or a P1 the HMS list names the slot that ran out.** They never
+  send `print.mapping`, so a refill shows as `tray_now` moving to a slot the
+  job does not use, and the slot that printed last need not be the empty one:
+  in a multicolour print the switch can land on a colour change (issue #273).
+  `noteRanOutSlots()` keeps what `print.hms` said and `refillsFromActiveSlot()`
+  goes by it. A backup slot the job also prints from is still not seen.
 - **Filaments swapped onto the external holder by hand are booked per
   filament.** Bambu Studio's "Use Multicolor with External" sends every
   filament to the holder and the printer stops at each change; traced on a P2S

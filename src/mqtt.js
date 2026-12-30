@@ -4,7 +4,7 @@ import { serverLogFilePath } from "./config.js";
 import { settings, spoolmanUrl, legacyMode } from "./settings.js";
 import { originalConsoleLog, debug, trace, appendTrace } from "./logger.js";
 import { state } from "./state.js";
-import { sleep, formatDate, formatInterval, offlineBackoff, convertAMSandSlot, activeSlotFromReport, connectionErrorCode, spoolIsEmpty, externalSlotLabel, EXTERNAL_SPOOL_ID, SLOT_OPTIONS, ACTIVE_PRINT_STATES, describeConnectionError, decodePrintMapping } from "./utils.js";
+import { sleep, formatDate, formatInterval, offlineBackoff, convertAMSandSlot, activeSlotFromReport, ranOutSlotsFromHms, connectionErrorCode, spoolIsEmpty, externalSlotLabel, EXTERNAL_SPOOL_ID, SLOT_OPTIONS, ACTIVE_PRINT_STATES, describeConnectionError, decodePrintMapping } from "./utils.js";
 import {
     getSpoolmanSpools,
     getArchivedSpoolmanSpools,
@@ -754,6 +754,29 @@ export function noteActiveSlot(printer, print) {
 }
 
 /**
+ * Remembers which slots the printer says ran out of filament.
+ *
+ * Taken off every message, because a delta can carry the HMS list on its own.
+ * A message stays in the list until the print ends, so only one that was not
+ * there before counts as a new run out: the slot may hold a fresh spool by the
+ * time another one runs empty. Read by the refill detection of a printer
+ * without `print.mapping`, see `refillsFromActiveSlot()`.
+ *
+ * @param {object} printer - the printer runtime object
+ * @param {object} print - the `print` block of the report
+ */
+export function noteRanOutSlots(printer, print) {
+    if (!Array.isArray(print?.hms)) return;
+    const shown = printer.ranOutMessages || [];
+    const found = ranOutSlotsFromHms(print.hms);
+    for (const { slot, code } of found) {
+        if (shown.includes(`${slot}:${code}`)) continue;
+        printer.ranOutSlots = [...(printer.ranOutSlots || []).filter(known => known !== slot), slot];
+    }
+    printer.ranOutMessages = found.map(({ slot, code }) => `${slot}:${code}`);
+}
+
+/**
  * Tracks gcode_state transitions and triggers filament consumption tracking.
  * Called on every MQTT message that contains a gcode_state field.
  *
@@ -880,6 +903,9 @@ export async function handlePrintStateChange(printer, print) {
         printer.refills           = [];
         printer.mappingReported   = false;
         printer.printingSlot      = null;
+        // A service started mid print has just read the message of a slot that
+        // ran out before, and the printer does not send it as new again
+        if (!firstSinceStart) printer.ranOutSlots = [];
         printer.printSlotSpools   = {};
         printer.filamentSpools    = {};
         printer.consumptionBooked = false;
@@ -1113,7 +1139,7 @@ export async function handlePrintStateChange(printer, print) {
         // like one that does not.
         const printing = printer.activeSlot;
         if (!printer.mappingReported && !printer.activeSlotFromSnow) {
-            const moved = refillsFromActiveSlot(printer.currentMapping, printer.printingSlot, printing);
+            const moved = refillsFromActiveSlot(printer.currentMapping, printer.printingSlot, printing, printer.ranOutSlots);
             if (moved.length) {
                 // Before the first layer nothing was printed from the old
                 // slot, so the job simply runs from the new one
@@ -2327,6 +2353,7 @@ async function handleMqttMessage(printer, topic, message) {
 
             noteStorage(printer, data?.print);
             noteActiveSlot(printer, data?.print);
+            noteRanOutSlots(printer, data?.print);
 
             // Legacy mode derives the weight from the RFID remain percentage, so
             // the G-code tracking must stay out of it entirely. Running both

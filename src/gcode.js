@@ -2155,8 +2155,17 @@ export function refillsBetween(previous, reported, layerNum) {
  * Only a move to a slot the job does not use counts. A multicolour print
  * changes the printing slot at every colour change, always to a slot of the
  * job. A refill onto a slot the job also prints from looks exactly like one
- * of those changes and is not seen. Every filament that ran from the old slot
- * moves with it.
+ * of those changes and is not seen. Every filament that ran from the emptied
+ * slot moves with it.
+ *
+ * The emptied slot is not always the one that printed last. In a multicolour
+ * print the tube can empty while another colour is due, and the switch then
+ * lands on a colour change: the second trace of issue #273 ran A4 empty at
+ * layer 12, printed grey from A3 and went from A3 to the backup A1 at layer
+ * 43, for the white of A4. The printer names the emptied slot in its HMS
+ * message, see `ranOutSlotsFromHms()`, and the latest one the job still prints
+ * from is it. Without that message the slot that printed last is the best
+ * there is.
  *
  * The layer is not checked here. A move before the first layer, a spool that
  * ran out while the job loaded or purged, still names the slot the print
@@ -2166,14 +2175,16 @@ export function refillsBetween(previous, reported, layerNum) {
  * @param {(string|null)[]|null} mapping - the slots of the job, as the echo or a refill before left them
  * @param {string|null} from - the slot that printed before
  * @param {string|null} to - the slot that prints now
+ * @param {string[]} [ranOut] - the slots that ran out during the print, latest last
  * @returns {{index: number, from: string, to: string}[]} one entry per filament that moved
  */
-export function refillsFromActiveSlot(mapping, from, to) {
+export function refillsFromActiveSlot(mapping, from, to, ranOut = []) {
     if (!mapping || !from || !to || from === to) return [];
     if (mapping.includes(to)) return [];
+    const emptied = ranOut.findLast(slot => mapping.includes(slot)) ?? from;
     const moved = [];
     mapping.forEach((slot, index) => {
-        if (slot === from) moved.push({ index, from, to });
+        if (slot === emptied) moved.push({ index, from: emptied, to });
     });
     return moved;
 }

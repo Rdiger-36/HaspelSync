@@ -284,6 +284,7 @@ const schemas = {
     SpoolRef: t.object({
         id: t.integer("The Spoolman spool id."),
         archived: t.boolean(),
+        tagged: t.boolean("Whether the spool is linked to a Bambu Lab spool by its tag, native or in `extra.tag`."),
         remaining_weight: t.nullable(t.number("Grams left, as Spoolman holds it.")),
         remaining_percentage: t.nullable(t.number()),
         initial_weight: t.nullable(t.number()),

@@ -631,7 +631,7 @@ export function findMatchingInternalFilament(externalFilament, internalFilaments
 }
 
 /**
- * Finds an untagged Spoolman spool that plausibly is the spool now sitting in
+ * Finds the Spoolman spool that most plausibly is the spool now sitting in
  * this slot, so the two can be merged instead of creating a duplicate.
  *
  * This is the path for users who tracked their spools in Spoolman by hand
@@ -640,10 +640,15 @@ export function findMatchingInternalFilament(externalFilament, internalFilaments
  * compared as a substring in either direction, so "PLA" matches "PLA Basic",
  * and a single colour hit is enough for a multi colour filament.
  *
- * Among those candidates, one is accepted when its weight is within 15 % of
- * what the AMS reports, or when it is empty, or when it was never used. With
- * the "never merge a tagged spool" setting on, a spool that already carries any tag is skipped
- * outright.
+ * A spool qualifies when its weight is within 15 % of what the AMS reports,
+ * when it was never used, or when it is empty, and of several the best one in
+ * that order is taken. One without a link to another Bambu Lab chip always
+ * goes first. The first in the list used to win, which was the oldest: an
+ * empty spool that still carried its tag was offered while full ones of the
+ * same filament waited for theirs (issue #313).
+ *
+ * With the "never merge a tagged spool" setting on, a spool that is linked to
+ * another chip is skipped outright.
  *
  * @param {object} amsSpool - a normalised AMS slot
  * @param {object[]} allSpools - the Spoolman spool list
@@ -670,26 +675,49 @@ export function findMergeableSpool(amsSpool, allSpools) {
         return amsColors.some(c => colorHex === c);
     });
 
-    return matchingSpools.find(spoolmanSpool => {
-        // Without a remain reading there is nothing to compare the weight
-        // against. Treating the missing value as 0 matched every spool that
-        // happened to be empty, so the test is skipped instead and the
-        // remaining criteria decide on their own.
-        const spoolRemainingWeight = amsSpool.remain == null
-            ? null
-            : (amsSpool.remain / 100) * spoolmanSpool.initial_weight;
-        const weightMatches = spoolRemainingWeight !== null &&
-            spoolmanSpool.remaining_weight >= spoolRemainingWeight * 0.85 &&
-            spoolmanSpool.remaining_weight <= spoolRemainingWeight * 1.15;
-        // Only a link to another Bambu Lab chip counts as tagged. A spool
-        // carrying NFC stickers for some other reader is still waiting to be
-        // merged with its slot, and skipping it creates the duplicate.
-        if (settings.NEVER_MERGE_IF_TAG && hasBambuTag(spoolmanSpool)) return false;
+    let best;
+    let bestRank = Infinity;
+    for (const spool of matchingSpools) {
+        const rank = mergeRank(amsSpool, spool);
+        if (rank !== null && rank < bestRank) {
+            best = spool;
+            bestRank = rank;
+        }
+    }
+    return best;
+}
 
-        const neverUsed = spoolmanSpool.used_weight === 0 || spoolmanSpool.used_weight == null;
+/**
+ * How well a spool of the right filament fits as a merge candidate, lower is
+ * better, or null when it is none. The order is the one `findMergeableSpool()`
+ * describes.
+ */
+function mergeRank(amsSpool, spoolmanSpool) {
+    // Only a link to another Bambu Lab chip counts as tagged. A spool
+    // carrying NFC stickers for some other reader is still waiting to be
+    // merged with its slot, and skipping it creates the duplicate.
+    const tagged = hasBambuTag(spoolmanSpool);
+    if (settings.NEVER_MERGE_IF_TAG && tagged) return null;
 
-        return spoolmanSpool.remaining_weight === 0 || weightMatches || neverUsed;
-    });
+    // Without a remain reading there is nothing to compare the weight
+    // against. Treating the missing value as 0 matched every spool that
+    // happened to be empty, so the test is skipped instead and the
+    // remaining criteria decide on their own.
+    const spoolRemainingWeight = amsSpool.remain == null
+        ? null
+        : (amsSpool.remain / 100) * spoolmanSpool.initial_weight;
+    const weightMatches = spoolRemainingWeight !== null &&
+        spoolmanSpool.remaining_weight >= spoolRemainingWeight * 0.85 &&
+        spoolmanSpool.remaining_weight <= spoolRemainingWeight * 1.15;
+    const neverUsed = spoolmanSpool.used_weight === 0 || spoolmanSpool.used_weight == null;
+
+    let rank;
+    if (weightMatches) rank = 0;
+    else if (spoolmanSpool.remaining_weight === 0) rank = 2;
+    else if (neverUsed) rank = 1;
+    else return null;
+
+    return tagged ? rank + 3 : rank;
 }
 
 /** The native tags of a spool as one comparable string, whatever their order. */

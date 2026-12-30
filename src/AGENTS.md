@@ -147,6 +147,11 @@ build their Spoolman payload from.
   next MQTT message in `extractComparableTrayData()`; normalise into a local
   (`correctRemainInt`) instead. Mutating it desyncs change detection forever for
   any spool whose `tray_weight != 1000`.
+- **A merge candidate is ranked, never the first hit.** `findMergeableSpool()`
+  puts every spool linked to another chip behind the ones that are not, then
+  goes by matching weight, never used, empty. Automatic mode merges the result
+  without asking, so an order by list position took an empty tagged spool over
+  a full one (issue #313).
 - **`cols` is the colour set of a slot, `tray_color` only its first colour.**
   A multi colour filament reports every colour it carries in `cols`, and
   Spoolman stores the same thing as `multi_color_hexes` with no `color_hex` at

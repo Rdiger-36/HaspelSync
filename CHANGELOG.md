@@ -1,4 +1,9 @@
 -----------------------------------------------------------------------------------------------
+Unreleased
+   - Fixes:
+      - The merge offers the spool that fits best instead of the first one in Spoolman. An empty spool that was still linked to its old Bambu Lab spool was offered, and merged on its own in automatic mode, while full spools of the same filament without a tag were waiting (issue #313). A spool without a tag now goes first, then the one whose weight matches the AMS reading, then a new one, and an empty one last
+      - The merge dialog shows what Spoolman says is left on the spool. It showed the AMS reading next to the Spoolman spool, so an empty one read as full. Both weights are shown now, each on its own spool, and the dialog warns when the Spoolman spool is empty or already linked to another Bambu Lab spool (issue #313)
+-----------------------------------------------------------------------------------------------
 Version 1.4.3
    - New Features:
       - The P3C is supported. Its AMS 3P reports as one unit with seven slots under a unit number of its own, and every slot was named "Z", so Create and Assign refused all of them. The seven slots are now `F1` to `F7`, the slot a print runs from is read in that numbering, and the unit is named "AMS 3P" once the printer has said which units it has. Tested on the contributor's P3C: five Bambu Lab spools linked to `F1` to `F5`, a spool without a tag assigned to `F6`, and a print from `F2` booked on its spool. The external holder of the P3C has not been seen yet. Thanks to @locksen-nl (issue #297, PR #299)

@@ -1,5 +1,6 @@
 import { learnedPreset } from "./presets.js";
 import { consumptionKey } from "./gcode.js";
+import { hasBambuTag } from "./ams.js";
 import { orNull, slotColors, SLOT_OPTIONS } from "./utils.js";
 
 /**
@@ -81,6 +82,9 @@ function positiveNumber(value) {
  * A multi colour filament has no `color_hex` at all in Spoolman, it has
  * `multi_color_hexes` instead, so sending only the single field left every
  * multi colour spool in the UI with no colour to draw.
+ *
+ * `tagged` is what the merge dialog warns by: merging a spool that is linked to
+ * another chip takes that link away.
  */
 function pickSpool(spool) {
     if (!spool) return null;
@@ -88,6 +92,7 @@ function pickSpool(spool) {
     return {
         id: spool.id ?? null,
         archived: spool.archived ?? false,
+        tagged: hasBambuTag(spool),
         remaining_weight: spool.remaining_weight ?? null,
         remaining_percentage: spool.remaining_percentage ?? null,
         initial_weight: spool.initial_weight ?? null,

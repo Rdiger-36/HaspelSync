@@ -120,6 +120,7 @@ Pausing and resuming the connection to a printer, per printer or for all of them
 | :---- | :---- |
 | `POST /api/printer/{printerId}/monitoring/start` | Resume monitoring a printer |
 | `POST /api/printer/{printerId}/monitoring/stop` | Pause monitoring a printer |
+| `POST /api/printer/{printerId}/sync` | Read the slots of a printer now, at most once a minute |
 | `POST /api/monitoring/{action}` | Resume or pause monitoring of every printer at once |
 
 ### Slot actions

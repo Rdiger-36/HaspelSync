@@ -150,6 +150,39 @@ export function activeSlotFromReport(print, lastNozzle = 0, snowSeen = false) {
     return { slot: convertAMSandSlot(trayNow >> 2, trayNow & 0x3), nozzle, fromSnow: false };
 }
 
+/** The HMS modules that speak for an AMS: 0x07 for every AMS, 0x12 for an AMS Lite. */
+const HMS_AMS_MODULES = new Set([0x07, 0x12]);
+/** "Filament has run out", while the old one is purged and once the AMS switched to another slot. */
+const HMS_RAN_OUT_CODES = new Set([0x30001, 0x30002]);
+
+/**
+ * The slots a report's HMS messages say ran out of filament.
+ *
+ * `attr` names the module in its high byte, the unit in the next one and the
+ * slot from 0x20 on in the one after that. Read off the two A1 traces of issue
+ * #273: 0x12002200 when A3 ran out and 0x12002300 when A4 did, both with code
+ * 0x30002 in the seconds before `tray_now` named the new slot. Module 0x07 is
+ * the same message on every other AMS by Bambu Lab's own HMS list, it has not
+ * been seen in a trace here.
+ *
+ * @param {{attr: number, code: number}[]|undefined} hms - `print.hms`
+ * @returns {{slot: string, code: number}[]} in the order the report lists them
+ */
+export function ranOutSlotsFromHms(hms) {
+    if (!Array.isArray(hms)) return [];
+    const found = [];
+    for (const entry of hms) {
+        const attr = Number(entry?.attr);
+        const code = Number(entry?.code);
+        if (!HMS_AMS_MODULES.has((attr >>> 24) & 0xFF) || !HMS_RAN_OUT_CODES.has(code)) continue;
+        const unit = (attr >>> 16) & 0xFF;
+        const slot = ((attr >>> 8) & 0xFF) - 0x20;
+        if (unit > 3 || slot < 0 || slot > 3) continue;
+        found.push({ slot: convertAMSandSlot(unit, slot), code });
+    }
+    return found;
+}
+
 /**
  * The label of the slot a `snow` value names, null where it names none.
  *

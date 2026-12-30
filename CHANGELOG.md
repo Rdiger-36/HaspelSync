@@ -1,4 +1,8 @@
 -----------------------------------------------------------------------------------------------
+Unreleased
+   - Fixes:
+      - An AMS refill in a multicolour print on an A1 or a P1 moves the filament that ran out. When the switch landed on a colour change, the colour printed just before was moved to the backup slot instead, every later colour change counted as another refill, and the wrong slots lost their assignment while the empty one kept it. The slot is now taken from the printer's own message that its filament ran out (issue #273)
+-----------------------------------------------------------------------------------------------
 Version 1.4.3
    - New Features:
       - The P3C is supported. Its AMS 3P reports as one unit with seven slots under a unit number of its own, and every slot was named "Z", so Create and Assign refused all of them. The seven slots are now `F1` to `F7`, the slot a print runs from is read in that numbering, and the unit is named "AMS 3P" once the printer has said which units it has. Tested on the contributor's P3C: five Bambu Lab spools linked to `F1` to `F5`, a spool without a tag assigned to `F6`, and a print from `F2` booked on its spool. The external holder of the P3C has not been seen yet. Thanks to @locksen-nl (issue #297, PR #299)

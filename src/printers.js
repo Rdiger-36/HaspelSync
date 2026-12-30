@@ -184,6 +184,10 @@ function createRuntimePrinter(entry) {
         // find a refill on those printers, see refillsFromActiveSlot() in gcode.js.
         mappingReported: false,
         printingSlot: null,
+        // The slots the printer said ran out during the print, latest last, and
+        // the messages it still shows. See noteRanOutSlots() in mqtt.js.
+        ranOutSlots: [],
+        ranOutMessages: [],
         // The AMS refills of the running print, each a filament the printer
         // moved to another slot mid print, with the layer and the spool it
         // left. See refillsBetween() in gcode.js.

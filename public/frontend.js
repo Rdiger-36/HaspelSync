@@ -120,6 +120,7 @@ document.addEventListener("DOMContentLoaded", () => {
     window.addEventListener("resize", () => fitDryerCard());
 
     document.getElementById("monitoring-toggle").addEventListener("change", toggleMonitoring);
+    document.getElementById("sync-slots").addEventListener("click", syncSlots);
 
     // Clicking a filament name opens the spool detail dialog. Delegated, because
     // both views rebuild their rows on every update and an SSE slot update
@@ -179,6 +180,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 );
             }
             if (data.lastMqttAmsUpdate) {
+                slotsWereRead(data.lastMqttAmsUpdate);
                 updateElementText(
                    "last-mqtt-ams-update",
                    formatDate(new Date(data.lastMqttAmsUpdate))
@@ -4004,6 +4006,51 @@ document.addEventListener("DOMContentLoaded", () => {
             button.textContent = originalText;
             button.disabled = false;
         }
+    }
+
+    // The request the sync button is waiting for: its printer, when the slots
+    // were last read before it, and the timer that gives up on it. Null while
+    // nothing is asked for.
+    let slotSync = null;
+
+    /** Gives the sync button back, whether or not the printer answered. */
+    function endSlotSync() {
+        clearTimeout(slotSync?.timer);
+        slotSync = null;
+        document.getElementById("sync-slots").disabled = false;
+    }
+
+    /**
+     * Asks the printer for its slots now. The answer arrives as an ordinary
+     * status event, so the button stays pressed until `slotsWereRead()` sees it
+     * or the printer has had time enough.
+     */
+    async function syncSlots() {
+        if (!currentPrinterId || slotSync) return;
+        const asked = { printer: currentPrinterId, before: Infinity, timer: null };
+        slotSync = asked;
+        document.getElementById("sync-slots").disabled = true;
+
+        try {
+            const status = await fetchJson(`./api/status/${asked.printer}`);
+            // Set before the request goes out, a fast printer answers first
+            asked.before = Date.parse(status.lastMqttAmsUpdate ?? "") || 0;
+            asked.timer = setTimeout(() => {
+                endSlotSync();
+                if (asked.printer === currentPrinterId) showNotification(t("dashboard.status.syncNoAnswer"), "error");
+            }, 20_000);
+            await fetchJson(`./api/printer/${asked.printer}/sync`, { method: "POST" });
+        } catch (err) {
+            endSlotSync();
+            showNotification(err.message, "error");
+        }
+    }
+
+    /** Ends the waiting of the sync button once the slots were processed again. */
+    function slotsWereRead(at) {
+        if (!slotSync || slotSync.printer !== currentPrinterId || Date.parse(at) <= slotSync.before) return;
+        endSlotSync();
+        showNotification(t("dashboard.status.syncDone"));
     }
 
     function showNotification(message, type = "success") {

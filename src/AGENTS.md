@@ -147,6 +147,10 @@ build their Spoolman payload from.
   next MQTT message in `extractComparableTrayData()`; normalise into a local
   (`correctRemainInt`) instead. Mutating it desyncs change detection forever for
   any spool whose `tray_weight != 1000`.
+- **A full report is asked for on connecting and by the user, never on a
+  timer.** `requestSlotSync()` holds the user to one a minute, because a P1P
+  stalls when asked too often, and marks the next AMS report to be processed
+  past the update interval (issue #314).
 - **A merge candidate is ranked, never the first hit.** `findMergeableSpool()`
   puts every spool linked to another chip behind the ones that are not, then
   goes by matching weight, never used, empty. Automatic mode merges the result

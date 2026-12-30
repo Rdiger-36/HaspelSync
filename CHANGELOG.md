@@ -1,5 +1,7 @@
 -----------------------------------------------------------------------------------------------
 Unreleased
+   - New Features:
+      - **Sync now** next to the time of the last slot update on the dashboard reads the slots from the printer right away. A P1 or an A1 sends them in full only about every five minutes, so a spool that was just loaded could take that long to show up. The button asks the printer for a full report and skips the slot update interval once, without rebuilding the connection. It works once a minute, because a P1P stalls when asked too often. `POST /api/printer/{printerId}/sync` does the same (issue #314)
    - Fixes:
       - An AMS refill in a multicolour print on an A1 or a P1 moves the filament that ran out. When the switch landed on a colour change, the colour printed just before was moved to the backup slot instead, every later colour change counted as another refill, and the wrong slots lost their assignment while the empty one kept it. The slot is now taken from the printer's own message that its filament ran out (issue #273)
       - The merge offers the spool that fits best instead of the first one in Spoolman. An empty spool that was still linked to its old Bambu Lab spool was offered, and merged on its own in automatic mode, while full spools of the same filament without a tag were waiting (issue #313). A spool without a tag now goes first, then the one whose weight matches the AMS reading, then a new one, and an empty one last

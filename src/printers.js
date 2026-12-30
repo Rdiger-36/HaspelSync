@@ -133,6 +133,10 @@ function createRuntimePrinter(entry) {
         update_interval: settings.UPDATE_INTERVAL,
         lastUpdateTime: new Date(),
         first_run: true,
+        // When a full report was last asked for, and whether the user is
+        // waiting for one. See requestSlotSync() in mqtt.js.
+        fullReportAskedAt: null,
+        slotSyncRequested: false,
         // The external spool holder as the last report that mentioned it
         // described it, see rememberedExternalSpoolUnits() in mqtt.js. Null
         // until a report names the holder, and again on every connection.

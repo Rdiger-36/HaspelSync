@@ -392,13 +392,15 @@ function requestVersion(client, printer) {
  * a printer sends deltas without the AMS block and the external holder, and an
  * A1 mini sends a full one only about every five minutes, so after a restart
  * the slots and a running print stayed unknown for that long (issue #212).
- * Never sent on a timer: a P1P is known to stall when asked too often.
+ * Also sent when the user asks for the slots, see `requestSlotSync()`. Never on
+ * a timer: a P1P is known to stall when asked too often.
  *
  * @param {object} client - the connected MQTT client
  * @param {object} printer - the printer runtime object
  */
 function requestFullReport(client, printer) {
     const request = JSON.stringify({ pushing: { command: "pushall", sequence_id: "0" } });
+    printer.fullReportAskedAt = Date.now();
     try {
         client.publish(`device/${printer.id}/request`, request);
         debug("mqtt", printer.name, printer.logFilePath, "Asked the printer for a full report (pushall)");
@@ -2308,6 +2310,37 @@ function summaryRow(printer, info, status, note = null) {
     };
 }
 
+/** How long after a full report was asked for the user may ask for the next one. */
+export const SLOT_SYNC_COOLDOWN_MS = 60_000;
+
+/**
+ * Reads the slots of a printer now instead of with its next full report.
+ *
+ * A P1 or an A1 sends its slots in full only about every five minutes, and
+ * those of every printer are processed at most once per update interval (issue
+ * #314). The request takes both out of the way once: it asks for a full report
+ * and marks the next one with AMS data to be processed whatever the clock says
+ * and whether or not something changed in it.
+ *
+ * Refused while the last request is too fresh, because a P1P stalls when asked
+ * too often. The one sent on connecting counts as well.
+ *
+ * @param {object} printer - the printer runtime object
+ * @param {number} [now] - the current time
+ * @returns {{ok: true}|{ok: false, code: "printerNotConnected"|"slotSyncTooSoon", retryAfter?: number}} `retryAfter` in seconds
+ */
+export function requestSlotSync(printer, now = Date.now()) {
+    if (!printer.monitoringEnabled || !printer.mqttClient?.connected) return { ok: false, code: "printerNotConnected" };
+
+    const waiting = (printer.fullReportAskedAt ?? 0) + SLOT_SYNC_COOLDOWN_MS - now;
+    if (waiting > 0) return { ok: false, code: "slotSyncTooSoon", retryAfter: Math.ceil(waiting / 1000) };
+
+    printer.slotSyncRequested = true;
+    requestFullReport(printer.mqttClient, printer);
+    console.log(printer.name, printer.logFilePath, "Reading the slots now, on request");
+    return { ok: true };
+}
+
 /**
  * Handles one MQTT report from a printer.
  *
@@ -2372,7 +2405,11 @@ async function handleMqttMessage(printer, topic, message) {
                 debug("mqtt", printer.name, printer.logFilePath, "Check next Update Interval");
 
                 const intervalElapsed = currentTime.getTime() - printer.lastUpdateTime.getTime() > printer.update_interval;
-                if (intervalElapsed || printer.first_run) {
+                // Asked for by the user, so neither the clock nor an unchanged
+                // report keeps it from being processed, see requestSlotSync()
+                const requested = printer.slotSyncRequested;
+                if (intervalElapsed || printer.first_run || requested) {
+                    printer.slotSyncRequested = false;
                     const wasFirstRun = printer.first_run;
                     printer.first_run = false;
                     // An incomplete report, which the firmware signals by sending
@@ -2415,7 +2452,7 @@ async function handleMqttMessage(printer, topic, message) {
                         const lastTrayData = extractComparableTrayData(printer.lastAmsData || []);
                         const trayDataChanged = hasTrayDataChanged(newTrayData, lastTrayData);
 
-                        if (isValidAmsData && (spoolsChanged || trayDataChanged)) {
+                        if (isValidAmsData && (spoolsChanged || trayDataChanged || requested)) {
                             trace("ams", printer.name, printer.logFilePath, "Loaded AMS Spools:");
                             trace("ams", printer.name, printer.logFilePath, JSON.stringify(processedAmsData));
 

@@ -44,7 +44,7 @@ import {
 } from "./spoolman.js";
 import { calcFullConsumption, calcPartialConsumption, completedLayerIndex, testFtpsConnection, resolveSliceSlots, orderedAmsSlots, printStageName, isPreparingStage, splitAtRefills, SLICE_FETCH_ATTEMPTS } from "./gcode.js";
 import { consumptionCandidate, matchConsumption } from "./ams.js";
-import { setupMqtt, closeMqtt, broadcastSlotUpdate, broadcastSSE, testMqttConnection, resetOfflineBackoff, ACTIVE_STATES, printResultCleared, loadSliceInfo, ensureSliceInfo, sliceFetchFailure, sliceFetchKind, runningPrint, rememberedSlotCandidates, emptiedPrintSlots, markHolderSwaps, holderFilamentView, chooseFilamentSpool, clearFilamentSpool, bookFilamentLater, slicedFileUploadOpen, takeUploadedSlicedFile } from "./mqtt.js";
+import { setupMqtt, closeMqtt, broadcastSlotUpdate, broadcastSSE, testMqttConnection, resetOfflineBackoff, ACTIVE_STATES, printResultCleared, loadSliceInfo, ensureSliceInfo, sliceFetchFailure, sliceFetchKind, runningPrint, rememberedSlotCandidates, emptiedPrintSlots, markHolderSwaps, holderFilamentView, chooseFilamentSpool, clearFilamentSpool, bookFilamentLater, slicedFileUploadOpen, takeUploadedSlicedFile, requestSlotSync } from "./mqtt.js";
 import { getMappings, setMapping, clearMapping, clearPrinterMappings } from "./mappings.js";
 import {
     claimSlotLocation,
@@ -651,6 +651,26 @@ export function registerRoutes(app, printers) {
         }
 
         res.json({ ok: true, printer: printer.id, monitoringEnabled: true });
+    });
+
+    // The slots of one printer, read now rather than with its next full report
+    app.post("/api/printer/:printerId/sync", (req, res) => {
+        const printer = resolvePrinter(req.params.printerId, printers, res);
+        if (!printer) return;
+
+        const result = requestSlotSync(printer);
+        if (result.ok) return res.json({ ok: true, printer: printer.id });
+
+        if (result.code === "slotSyncTooSoon") {
+            return res.status(429).json({
+                ok: false,
+                error: `The slots were read a moment ago. Try again in ${result.retryAfter} seconds.`,
+                code: result.code,
+                params: { count: result.retryAfter },
+                retryAfter: result.retryAfter,
+            });
+        }
+        res.status(409).json({ ok: false, error: "The printer is not connected", code: result.code });
     });
 
     // Every printer at once, for the Service card. Answers with what it actually

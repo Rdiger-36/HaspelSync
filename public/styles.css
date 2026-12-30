@@ -251,6 +251,17 @@ h1 {
   word-break: break-word;
 }
 
+/* The time of the last slot update and the button that asks for a new one. The
+   button goes below the time where both do not fit, neither is broken. */
+.status-sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.status-sync .btn { white-space: nowrap; }
+
 /* ---- Status pills / badges ---- */
 .pill {
   display: inline-block;

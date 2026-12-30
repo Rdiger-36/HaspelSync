@@ -62,7 +62,10 @@
         </div>
         <div class="status-item">
           <span class="status-label" data-i18n="dashboard.status.lastSlotUpdate">Last slot update</span>
-          <span id="last-mqtt-ams-update" class="status-value"></span>
+          <span class="status-sync">
+            <span id="last-mqtt-ams-update" class="status-value"></span>
+            <button type="button" id="sync-slots" class="btn btn-small" title="Reads the slots from the printer now instead of waiting for its next report" data-i18n="dashboard.status.sync" data-i18n-title="dashboard.status.syncTitle">Sync now</button>
+          </span>
         </div>
       </div>
     </div>

@@ -910,6 +910,25 @@ export function buildOpenApiDocument() {
         });
     }
 
+    op("post", "/api/printer/{printerId}/sync", {
+        tags: ["Monitoring"],
+        summary: "Read the slots of a printer now",
+        description: "Asks the printer for a full report and processes it whatever the update interval says. Answers once the request is sent; the slots follow with the `status` and `slot_update` events. At most once a minute, the report asked for on connecting included, because a P1P stalls when asked too often.",
+        parameters: [printerId],
+        responses: {
+            200: json("Asked", t.object({ ok: t.boolean(), printer: t.string() })),
+            404: PRINTER_NOT_FOUND,
+            409: failure("The printer is not connected, or its monitoring is paused (`printerNotConnected`)"),
+            429: json("The last request is less than a minute old", t.object({
+                ok: t.boolean(),
+                error: t.string(),
+                code: t.string(null, { enum: ["slotSyncTooSoon"] }),
+                params: t.object({ count: t.integer("Seconds to wait.") }),
+                retryAfter: t.integer("Seconds to wait."),
+            })),
+        },
+    });
+
     op("post", "/api/monitoring/{action}", {
         tags: ["Monitoring"],
         summary: "Resume or pause monitoring of every printer at once",

@@ -1,5 +1,5 @@
 -----------------------------------------------------------------------------------------------
-Unreleased
+Version 1.4.4-dev.1
    - New Features:
       - **Sync now** next to the time of the last slot update on the dashboard reads the slots from the printer right away. A P1 or an A1 sends them in full only about every five minutes, so a spool that was just loaded could take that long to show up. The button asks the printer for a full report and skips the slot update interval once, without rebuilding the connection. It works once a minute, because a P1P stalls when asked too often. `POST /api/printer/{printerId}/sync` does the same (issue #314)
    - Fixes:

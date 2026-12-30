@@ -301,3 +301,10 @@ test("an unmatched slot learns how its colours sit from the catalogue", () => {
 
     assert.equal(client.matchingExternalFilament.multi_color_direction, "longitudinal");
 });
+
+test("a merge candidate says whether it is linked to another chip", () => {
+    const spool = { id: 7, remaining_weight: 0, extra: {}, filament: { id: 1, material: "PLA" } };
+    assert.equal(toClientSpool(uiSpool({ mergeableSpool: spool })).mergeableSpool.tagged, false);
+    const tagged = { ...spool, extra: { tag: '"1C3F90B27D5E4A118C6427A0F1D3E845"' } };
+    assert.equal(toClientSpool(uiSpool({ mergeableSpool: tagged })).mergeableSpool.tagged, true);
+});

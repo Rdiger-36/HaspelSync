@@ -254,6 +254,39 @@ test("findMergeableSpool skips the weight test when there is no reading", () => 
     assert.equal(findMergeableSpool(glowSlot(null), [empty])?.id, 15);
 });
 
+test("findMergeableSpool prefers an untagged spool over an empty tagged one", () => {
+    const before = settings.NEVER_MERGE_IF_TAG;
+    settings.NEVER_MERGE_IF_TAG = false;
+    try {
+        // Issue #313: the empty spool was the older record and came first
+        const empty = mergeCandidate({ id: 1, remaining_weight: 0, used_weight: 1000, extra: { tag: `"${OTHER_UUID}"` } });
+        const full = mergeCandidate({ id: 2 });
+        assert.equal(findMergeableSpool(glowSlot(100), [empty, full])?.id, 2);
+        assert.equal(findMergeableSpool(glowSlot(null), [empty, full])?.id, 2);
+
+        // A tag weighs more than a matching weight, natively as well
+        const taggedFull = mergeCandidate({ id: 3, tags: [{ uid: OTHER_UUID, format: "bambu" }] });
+        const untaggedEmpty = mergeCandidate({ id: 4, remaining_weight: 0, used_weight: 1000 });
+        assert.equal(findMergeableSpool(glowSlot(100), [taggedFull, untaggedEmpty])?.id, 4);
+        // With nothing else to offer, the tagged one still is
+        assert.equal(findMergeableSpool(glowSlot(100), [empty, taggedFull])?.id, 3);
+        assert.equal(findMergeableSpool(glowSlot(100), [empty])?.id, 1);
+    } finally {
+        settings.NEVER_MERGE_IF_TAG = before;
+    }
+});
+
+test("findMergeableSpool takes the matching weight, then a new spool, then an empty one", () => {
+    const empty = mergeCandidate({ id: 1, remaining_weight: 0, used_weight: 1000 });
+    const unused = mergeCandidate({ id: 2 });
+    const half = mergeCandidate({ id: 3, remaining_weight: 500, used_weight: 500 });
+    assert.equal(findMergeableSpool(glowSlot(50), [empty, unused, half])?.id, 3);
+    assert.equal(findMergeableSpool(glowSlot(20), [empty, unused, half])?.id, 2);
+    assert.equal(findMergeableSpool(glowSlot(20), [empty, half])?.id, 1);
+    // Equals stay in the order Spoolman lists them
+    assert.equal(findMergeableSpool(glowSlot(100), [unused, mergeCandidate({ id: 9 })])?.id, 2);
+});
+
 test("openMergeCandidate keeps the candidate of a slot that is not linked", () => {
     const candidate = mergeCandidate();
     assert.equal(openMergeCandidate(candidate, { connectedViaTag: false, connectedViaMapping: false }), candidate);

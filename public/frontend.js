@@ -3850,10 +3850,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // What the printer reports about the slot the action is about. The same row
     // opens all three confirmations, which used to spell it out once each.
-    function amsSpoolRow(amsSpool) {
+    // `weight` is the AMS reading as text, for the merge, which compares it.
+    function amsSpoolRow(amsSpool, weight = null) {
         return `<tr>
                         <th>${escapeHtml(t("dashboard.dialog.amsSpool"))}</th>
-                        <td>${escapeHtml(amsSpool.slot.tray_sub_brands)} - ${escapeHtml(amsSpool.matchingExternalFilament.name)} - ${escapeHtml(amsSpool.slot.tray_uuid)}</td>
+                        <td>${escapeHtml(amsSpool.slot.tray_sub_brands)} - ${escapeHtml(amsSpool.matchingExternalFilament.name)} - ${escapeHtml(amsSpool.slot.tray_uuid)}${weight ? ` - ${escapeHtml(weight)}` : ""}</td>
                     </tr>`;
     }
 
@@ -3878,16 +3879,26 @@ document.addEventListener("DOMContentLoaded", () => {
             const remain = amsSpool.amsWeight ?? (amsSpool.slot.remain == null
                 ? null
                 : (amsSpool.slot.remain / 100) * amsSpool.slot.tray_weight);
+            const left = grams => t("dashboard.dialog.leftOnSpool", { grams: grams == null ? t("dashboard.summary.unknown") : grams2(grams) });
+
+            // Each spool with its own weight: the AMS reading used to stand
+            // next to the Spoolman spool, so an empty one read as full
+            const spool = amsSpool.mergeableSpool;
+            const warnings = [
+                spool.remaining_weight != null && spool.remaining_weight <= 0 ? t("dashboard.dialog.mergeEmpty") : null,
+                spool.tagged ? t("dashboard.dialog.mergeTagged") : null,
+            ].filter(Boolean);
 
             return `
                 <p>${escapeHtml(t("dashboard.dialog.mergeQuestion"))}</p>
                 <table class="data-table">
-                    ${amsSpoolRow(amsSpool)}
+                    ${amsSpoolRow(amsSpool, left(remain))}
                     <tr>
                         <th>${escapeHtml(t("dashboard.dialog.spoolmanSpool"))}</th>
-                        <td>${escapeHtml(t("dashboard.dialog.spoolId", { id: amsSpool.mergeableSpool.id }))} - Bambu Lab - ${escapeHtml(amsSpool.mergeableSpool.filament.material)} - ${escapeHtml(amsSpool.mergeableSpool.filament.name)} - ${escapeHtml(t("dashboard.dialog.leftOnSpool", { grams: remain == null ? t("dashboard.summary.unknown") : grams2(remain) }))}</td>
+                        <td>${escapeHtml(t("dashboard.dialog.spoolId", { id: spool.id }))} - Bambu Lab - ${escapeHtml(spool.filament.material)} - ${escapeHtml(spool.filament.name)} - ${escapeHtml(left(spool.remaining_weight))}</td>
                     </tr>
                 </table>
+                ${warnings.map(text => `<p><span class="gc-warn">⚠</span> ${escapeHtml(text)}</p>`).join("")}
             `;
         } else if (option === SLOT_OPTIONS.CREATE_WITH_FILAMENT) {
             return `
